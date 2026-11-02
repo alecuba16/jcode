@@ -5032,6 +5032,7 @@ dependencies = [
  "jcode-env",
  "jcode-plan",
  "jcode-tui-workspace",
+ "libc",
  "mermaid-rs-renderer",
  "ratatui 0.30.0",
  "ratatui-image",
