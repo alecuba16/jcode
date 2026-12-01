@@ -256,9 +256,16 @@ async fn browser_session_stalled_startup_keeps_healthy_calls_and_workers_respons
     while !fixture
         .starts()
         .iter()
-        .any(|(name, _)| name.contains("blocked"))
-        && poll_started.elapsed() < Duration::from_secs(2)
+        .any(|(name, _)| name.contains("blocked-browser"))
+        || !fixture
+            .starts()
+            .iter()
+            .any(|(name, _)| name.contains("blocked-bash"))
     {
+        assert!(
+            poll_started.elapsed() < Duration::from_secs(2),
+            "blocked daemon startups never became observable"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     // Measure only the window the assertion is about: while two sessions sit

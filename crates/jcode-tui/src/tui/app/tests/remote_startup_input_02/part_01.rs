@@ -45,13 +45,15 @@ fn test_model_picker_copilot_selection_prefixes_model() {
             .unwrap();
 
         // In remote mode, selection should produce a pending_model_switch with copilot: prefix
-        if let Some(ref spec) = app.pending_model_switch {
-            assert!(
-                spec.starts_with("copilot:"),
-                "copilot model should be prefixed with 'copilot:', got: {}",
-                spec
-            );
-        }
+        let spec = app
+            .pending_model_switch
+            .as_deref()
+            .expect("copilot selection should queue a model switch");
+        assert!(
+            spec.starts_with("copilot:"),
+            "copilot model should be prefixed with 'copilot:', got: {}",
+            spec
+        );
         // Picker should be closed
         assert!(app.inline_interactive_state.is_none());
     });
@@ -2368,6 +2370,3 @@ fn test_model_switch_notice_omits_placeholder_route_details() {
 }
 
 include!("catalog_refresh.rs");
-
-#[path = "part_01_additional_tests.rs"]
-mod additional_test_model_picker_copilot_selection_prefixes_model;
