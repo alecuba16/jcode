@@ -298,6 +298,16 @@ impl Config {
             "Saved features.decision_timeout_secs to config: {}",
             secs
         ));
+    /// Update the persisted risk-gate-enabled preference.
+    pub fn set_risk_gate_enabled(enabled: bool) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        cfg.provider.risk_gate_enabled = enabled;
+        cfg.save()?;
+        crate::logging::info(&format!(
+            "Saved provider.risk_gate_enabled to config: {}",
+            enabled
+        ));
+        crate::config::invalidate_config_cache();
         Ok(())
     }
 
