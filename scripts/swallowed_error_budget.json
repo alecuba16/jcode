@@ -1086,6 +1086,11 @@
       "let_underscore": 3,
       "unwrap_or_default": 0
     },
+    "crates/jcode-base/src/memory_optimize.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
+    },
     "crates/jcode-base/src/memory_rerank.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
@@ -2474,6 +2479,11 @@
     "crates/jcode-tui/src/tui/app/local.rs": {
       "dot_ok": 0,
       "let_underscore": 6,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-tui/src/tui/app/memory_optimize.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/model_context.rs": {
