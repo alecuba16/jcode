@@ -17,6 +17,7 @@ impl Default for AgentsConfig {
             memory_model: None,
             memory_sidecar_backend: None,
             memory_sidecar_fallback: String::new(),
+            memory_effort: None,
             memory_sidecar_enabled: default_memory_sidecar_enabled(),
             memory_rerank_cadence: default_memory_rerank_cadence(),
             memory_rerank_votes: default_memory_rerank_votes(),

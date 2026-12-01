@@ -220,6 +220,12 @@ usage_display = "left"
 # Show the streaming tokens/sec row in the info panel and status line
 # (default: true). Set false to hide live throughput everywhere.
 show_tps = true
+# Show the consolidated single Overview panel in the transcript margins
+# instead of the separate per-section info widgets (default: true).
+# Set false for the classic layout: Swarm, Background, Compaction,
+# Runtime, Usage, KV cache, Git and Commits each dock on their own.
+# Env override: JCODE_SINGLE_OVERVIEW.
+single_overview = true
 
 # Show thinking/reasoning content (default: true)
 show_thinking = true
@@ -759,7 +765,8 @@ swarm_stall_after_secs = 600
 # Optional text-generating extraction is separate from recall. Disable it to
 # learn only through the main agent's explicit memory writes.
 # (OpenAI defaults to gpt-5.6-luna with reasoning effort "none").
-# Env overrides: JCODE_MEMORY_SIDECAR_ENABLED, JCODE_MEMORY_MODEL
+# Env overrides: JCODE_MEMORY_SIDECAR_ENABLED, JCODE_MEMORY_MODEL,
+# JCODE_MEMORY_EFFORT
 # memory_sidecar_enabled = true
 # Model for the memory sidecar (extraction). Unset = sidecar auto-select
 # (OpenAI defaults to gpt-5.6-luna with reasoning effort "none").
@@ -783,6 +790,12 @@ swarm_stall_after_secs = 600
 # active provider's current model directly. "none" disables the sidecar when
 # no model is explicitly marked. Env: JCODE_MEMORY_SIDECAR_FALLBACK
 # memory_sidecar_fallback = "openai_claude"
+# Reasoning effort for the memory extraction sidecar on any backend:
+# OpenAI effort, Claude thinking budget or output_config effort
+# (model-dependent), or the live provider's effort knob
+# ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | ...).
+# Leave unset for the per-model default.
+# memory_effort = "none"
 # Legacy memory_rerank_* and memory_embedding_* settings are accepted for
 # backwards compatibility, but have no effect on Jev recall.
 

@@ -35,6 +35,7 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-base/src/config.rs": 1205,
 ||||||| ce35c1c53
 =======
@@ -52,6 +53,10 @@
 =======
     "crates/jcode-base/src/config.rs": 1202,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+=======
+    "crates/jcode-base/src/config.rs": 1205,
+>>>>>>> fix/info_fields
     "crates/jcode-base/src/external_auth.rs": 1240,
     "crates/jcode-base/src/gmail.rs": 1503,
     "crates/jcode-base/src/import.rs": 1458,
@@ -62,9 +67,13 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 ||||||| ce35c1c53
 =======
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+=======
+>>>>>>> fix/info_fields
     "crates/jcode-base/src/provider/mod.rs": 3143,
 <<<<<<< HEAD
     "crates/jcode-base/src/provider_catalog.rs": 1329,
@@ -80,6 +89,7 @@
     "crates/jcode-base/src/provider/mod.rs": 3203,
 >>>>>>> fix/custom_openai_compatible
     "crates/jcode-base/src/provider_catalog.rs": 1236,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -126,10 +136,26 @@
 =======
     "crates/jcode-config-types/src/lib.rs": 1865,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-base/src/session.rs": 1778,
+    "crates/jcode-base/src/sidecar.rs": 1709,
+    "crates/jcode-config-types/src/lib.rs": 1606,
+    "crates/jcode-harness-api-server/src/translate.rs": 3476,
+=======
+    "crates/jcode-base/src/session.rs": 1782,
+    "crates/jcode-base/src/sidecar.rs": 2556,
+    "crates/jcode-config-types/src/lib.rs": 1613,
+>>>>>>> fix/info_fields
     "crates/jcode-harness-api-server/src/translate.rs": 3481,
     "crates/jcode-import-core/src/lib.rs": 1645,
     "crates/jcode-message-types/src/lib.rs": 1220,
+<<<<<<< HEAD
     "crates/jcode-provider-anthropic-runtime/src/lib.rs": 2563,
+||||||| ce35c1c53
+    "crates/jcode-provider-anthropic-runtime/src/lib.rs": 2525,
+=======
+    "crates/jcode-provider-anthropic-runtime/src/lib.rs": 2531,
+>>>>>>> fix/info_fields
     "crates/jcode-provider-anthropic/src/lib.rs": 1241,
     "crates/jcode-provider-antigravity-runtime/src/lib.rs": 1253,
 <<<<<<< HEAD
@@ -176,6 +202,7 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/app.rs": 2742,
 ||||||| ce35c1c53
     "crates/jcode-tui/src/tui/app.rs": 2725,
@@ -197,8 +224,14 @@
 =======
     "crates/jcode-tui/src/tui/app.rs": 2737,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app.rs": 2725,
+=======
+    "crates/jcode-tui/src/tui/app.rs": 2780,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/app/auth.rs": 3974,
     "crates/jcode-tui/src/tui/app/auth_account_picker.rs": 1236,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -224,9 +257,15 @@
 =======
     "crates/jcode-tui/src/tui/app/commands.rs": 3717,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/commands.rs": 3711,
+=======
+    "crates/jcode-tui/src/tui/app/commands.rs": 3737,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/app/commands_cloud.rs": 1209,
     "crates/jcode-tui/src/tui/app/debug_bench.rs": 1236,
     "crates/jcode-tui/src/tui/app/debug_cmds.rs": 1366,
+<<<<<<< HEAD
 <<<<<<< HEAD
     "crates/jcode-tui/src/tui/app/helpers.rs": 1764,
 ||||||| ce35c1c53
@@ -234,7 +273,13 @@
 =======
     "crates/jcode-tui/src/tui/app/helpers.rs": 1794,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/helpers.rs": 1776,
+=======
+    "crates/jcode-tui/src/tui/app/helpers.rs": 1996,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/app/hotkey_feedback.rs": 1227,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -278,6 +323,15 @@
     "crates/jcode-tui/src/tui/app/input.rs": 4189,
     "crates/jcode-tui/src/tui/app/model_context.rs": 1980,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/inline_interactive.rs": 3944,
+    "crates/jcode-tui/src/tui/app/input.rs": 4162,
+    "crates/jcode-tui/src/tui/app/model_context.rs": 1977,
+=======
+    "crates/jcode-tui/src/tui/app/inline_interactive.rs": 3946,
+    "crates/jcode-tui/src/tui/app/input.rs": 4189,
+    "crates/jcode-tui/src/tui/app/model_context.rs": 1976,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/app/navigation.rs": 1928,
 <<<<<<< HEAD
     "crates/jcode-tui/src/tui/app/onboarding_flow_control.rs": 1868,
@@ -372,8 +426,9 @@
 >>>>>>> fix/cloud-lock-openat-enoent
 ||||||| ce35c1c53
     "crates/jcode-tui/src/tui/app/onboarding_flow_control.rs": 1868,
-    "crates/jcode-tui/src/tui/app/remote.rs": 2123,
+    "crates/jcode-tui/src/tui/app/remote.rs": 2127,
     "crates/jcode-tui/src/tui/app/remote/key_handling.rs": 1989,
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3490,
     "crates/jcode-tui/src/tui/app/state_ui.rs": 2155,
     "crates/jcode-tui/src/tui/app/state_ui_input_helpers.rs": 1728,
@@ -424,7 +479,33 @@
 =======
     "crates/jcode-tui/src/tui/session_picker.rs": 2562,
 >>>>>>> fix/custom_openai_compatible
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3490,
+    "crates/jcode-tui/src/tui/app/state_ui.rs": 2155,
+    "crates/jcode-tui/src/tui/app/state_ui_input_helpers.rs": 1728,
+    "crates/jcode-tui/src/tui/app/tui_lifecycle.rs": 1477,
+    "crates/jcode-tui/src/tui/app/tui_state.rs": 2758,
+    "crates/jcode-tui/src/tui/app/turn.rs": 1695,
+    "crates/jcode-tui/src/tui/backend.rs": 1475,
+    "crates/jcode-tui/src/tui/info_widget.rs": 2236,
+    "crates/jcode-tui/src/tui/mod.rs": 2266,
+    "crates/jcode-tui/src/tui/session_picker.rs": 2560,
+=======
+    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3512,
+    "crates/jcode-tui/src/tui/app/state_ui.rs": 2220,
+    "crates/jcode-tui/src/tui/app/state_ui_input_helpers.rs": 1753,
+    "crates/jcode-tui/src/tui/app/state_ui_messages.rs": 1202,
+    "crates/jcode-tui/src/tui/app/todos_view.rs": 1222,
+    "crates/jcode-tui/src/tui/app/tui_lifecycle.rs": 1509,
+    "crates/jcode-tui/src/tui/app/tui_state.rs": 2907,
+    "crates/jcode-tui/src/tui/app/turn.rs": 1696,
+    "crates/jcode-tui/src/tui/backend.rs": 1477,
+    "crates/jcode-tui/src/tui/info_widget.rs": 2962,
+    "crates/jcode-tui/src/tui/mod.rs": 2321,
+    "crates/jcode-tui/src/tui/session_picker.rs": 2562,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/session_picker/loading.rs": 3015,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -446,13 +527,24 @@
 =======
 >>>>>>> fix/custom_openai_compatible
     "crates/jcode-tui/src/tui/ui.rs": 3784,
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/ui.rs": 3780,
+=======
+    "crates/jcode-tui/src/tui/ui.rs": 3917,
+>>>>>>> fix/info_fields
     "crates/jcode-tui/src/tui/ui_frame_metrics.rs": 1407,
     "crates/jcode-tui/src/tui/ui_input.rs": 2279,
     "crates/jcode-tui/src/tui/ui_messages.rs": 4553,
     "crates/jcode-tui/src/tui/ui_pinned.rs": 1233,
     "crates/jcode-tui/src/tui/ui_prepare.rs": 2641,
     "crates/jcode-tui/src/tui/ui_tools.rs": 1558,
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/ui_viewport.rs": 1500,
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/ui_viewport.rs": 1431,
+=======
+    "crates/jcode-tui/src/tui/ui_viewport.rs": 1746,
+>>>>>>> fix/info_fields
     "src/bin/memory_recall_bench.rs": 2667,
     "src/bin/tui_bench.rs": 1762,
     "src/cli/acp.rs": 2121,
