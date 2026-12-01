@@ -10,6 +10,7 @@
     "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1324,
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-app-core/src/tool/tests.rs": 1947,
 ||||||| ce35c1c53
     "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1385,
@@ -23,6 +24,12 @@
 =======
     "crates/jcode-app-core/src/tool/tests.rs": 1935,
 >>>>>>> fix/bedrock-placeholder-default
+||||||| ce35c1c53
+    "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1385,
+    "crates/jcode-app-core/src/tool/tests.rs": 1936,
+=======
+    "crates/jcode-app-core/src/tool/tests.rs": 1935,
+>>>>>>> fix/cloud-lock-openat-enoent
     "crates/jcode-app-core/src/tool/todo_tests.rs": 1209,
     "crates/jcode-base/src/auth/tests.rs": 1206,
     "crates/jcode-base/src/compaction_tests.rs": 1238,
@@ -36,6 +43,7 @@
     "crates/jcode-harness-api-server/src/translate_tests.rs": 4087,
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 2180,
 ||||||| ce35c1c53
     "crates/jcode-harness-api-server/src/translate_tests.rs": 4058,
@@ -43,6 +51,10 @@
     "crates/jcode-harness-api-server/src/translate_tests.rs": 4058,
 =======
 >>>>>>> fix/bedrock-placeholder-default
+||||||| ce35c1c53
+    "crates/jcode-harness-api-server/src/translate_tests.rs": 4058,
+=======
+>>>>>>> fix/cloud-lock-openat-enoent
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 2039,
 =======
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 2039,
@@ -54,6 +66,7 @@
     "crates/jcode-tui/src/tui/app/commands_cloud_tests.rs": 1288,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1357,
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/app/tests.rs": 1951,
 ||||||| ce35c1c53
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1312,
@@ -62,6 +75,13 @@
 =======
     "crates/jcode-tui/src/tui/app/tests.rs": 1950,
 >>>>>>> fix/bedrock-placeholder-default
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/remote_tests.rs": 1312,
+    "crates/jcode-tui/src/tui/app/tests.rs": 1915,
+    "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1590,
+=======
+    "crates/jcode-tui/src/tui/app/tests.rs": 1950,
+>>>>>>> fix/cloud-lock-openat-enoent
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1598,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_02/part_01.rs": 1215,
     "crates/jcode-tui/src/tui/app/tests/onboarding_eval.rs": 3306,
@@ -87,6 +107,7 @@
     "crates/jcode-tui/src/tui/session_picker/loading_tests.rs": 1497,
     "crates/jcode-tui/src/tui/session_picker_tests.rs": 2598,
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
 =======
     "crates/jcode-tui/src/tui/session_picker/loading_tests.rs": 1497,
@@ -96,11 +117,16 @@
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
 =======
 >>>>>>> fix/bedrock-placeholder-default
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
+=======
+>>>>>>> fix/cloud-lock-openat-enoent
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3673,
     "crates/jcode-tui/src/tui/ui_tests/prepare.rs": 1278,
     "crates/jcode-tui/src/tui/ui_tests/tools.rs": 1476,
     "crates/jcode-tui/src/tui/ui_todo_stages_tests.rs": 1220,
     "src/cli/args/tests.rs": 1239,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
     "src/cli/commands_tests.rs": 1805,
@@ -115,6 +141,11 @@
 =======
     "src/cli/commands_tests.rs": 1805
 >>>>>>> fix/bedrock-placeholder-default
+||||||| ce35c1c53
+    "src/cli/commands_tests.rs": 1737
+=======
+    "src/cli/commands_tests.rs": 1805
+>>>>>>> fix/cloud-lock-openat-enoent
   },
   "version": 1
 }
