@@ -298,6 +298,9 @@ impl Config {
             "Saved features.decision_timeout_secs to config: {}",
             secs
         ));
+        Ok(())
+    }
+
     /// Update the persisted risk-gate-enabled preference.
     pub fn set_risk_gate_enabled(enabled: bool) -> anyhow::Result<()> {
         let mut cfg = Self::load_for_update()?;
@@ -862,6 +865,15 @@ impl Config {
         crate::logging::info(&format!("Saved display.theme to config: {}", theme));
         // Invalidate the config cache so the new theme is read on next access.
         crate::config::invalidate_config_cache();
+        Ok(())
+    }
+
+    /// Update the persisted memory sidecar model and invalidate the config cache.
+    pub fn set_memory_model(model: &str) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        cfg.agents.memory_model = Some(model.to_string());
+        cfg.save()?;
+        crate::logging::info(&format!("Saved memory sidecar model: {}", model));
         Ok(())
     }
 }

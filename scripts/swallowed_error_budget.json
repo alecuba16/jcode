@@ -1,8 +1,22 @@
 {
+<<<<<<< HEAD
   "total": 3982,
+||||||| ce35c1c53
+  "total": 3885,
+=======
+  "total": 3980,
+>>>>>>> fix/auto-retry-config
   "totals_by_pattern": {
     "dot_ok": 1595,
+<<<<<<< HEAD
     "let_underscore": 1435,
+||||||| ce35c1c53
+    "dot_ok": 1544,
+    "let_underscore": 1403,
+    "unwrap_or_default": 938
+=======
+    "let_underscore": 1433,
+>>>>>>> fix/auto-retry-config
     "unwrap_or_default": 952
   },
   "tracked_files": {
@@ -2541,6 +2555,11 @@
       "let_underscore": 8,
       "unwrap_or_default": 0
     },
+    "crates/jcode-tui/src/tui/app/remote/auto_reload_loop_guard.rs": {
+      "dot_ok": 3,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-tui/src/tui/app/remote/key_handling.rs": {
       "dot_ok": 0,
       "let_underscore": 14,
@@ -2557,7 +2576,7 @@
       "unwrap_or_default": 3
     },
     "crates/jcode-tui/src/tui/app/remote/server_events.rs": {
-      "dot_ok": 10,
+      "dot_ok": 7,
       "let_underscore": 1,
       "unwrap_or_default": 3
     },

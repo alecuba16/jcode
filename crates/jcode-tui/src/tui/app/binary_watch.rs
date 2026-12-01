@@ -23,9 +23,21 @@ pub(super) fn rearm() {
 }
 
 pub(super) fn ensure_started() {
+<<<<<<< HEAD
     // The Linux watcher setup below is the function tail on every target; an
     // early `return;` here would become a needless_return lint where the cfg
     // block compiles away, so invert the guard instead.
+||||||| ce35c1c53
+    if STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(path) = crate::build::current_binary_path()
+            && let Some(dir) = path.parent()
+=======
+>>>>>>> fix/auto-retry-config
     if !STARTED.swap(true, Ordering::AcqRel) {
         #[cfg(all(target_os = "linux", not(test)))]
         {
