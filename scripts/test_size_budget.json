@@ -4,10 +4,12 @@
     "crates/jcode-app-core/src/agent_tests.rs": 3216,
     "crates/jcode-app-core/src/server/client_actions_tests.rs": 1252,
     "crates/jcode-app-core/src/server/client_lifecycle_tests.rs": 1523,
+    "crates/jcode-app-core/src/server/client_state_tests.rs": 1537,
     "crates/jcode-app-core/src/server/comm_session_tests.rs": 1306,
     "crates/jcode-app-core/src/server/provider_control_tests.rs": 1310,
     "crates/jcode-app-core/src/tool/browser_fast_tests.rs": 1286,
     "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1324,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -30,17 +32,38 @@
 =======
     "crates/jcode-app-core/src/tool/tests.rs": 1935,
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1385,
+    "crates/jcode-app-core/src/tool/tests.rs": 1936,
+=======
+    "crates/jcode-app-core/src/tool/tests.rs": 1935,
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-app-core/src/tool/todo_tests.rs": 1209,
     "crates/jcode-base/src/auth/tests.rs": 1206,
     "crates/jcode-base/src/compaction_tests.rs": 1238,
+<<<<<<< HEAD
     "crates/jcode-base/src/config_tests.rs": 1834,
+||||||| ce35c1c53
+    "crates/jcode-base/src/config_tests.rs": 1780,
+=======
+    "crates/jcode-base/src/config_tests.rs": 1884,
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-base/src/live_tests.rs": 3087,
+<<<<<<< HEAD
     "crates/jcode-base/src/provider/tests.rs": 1277,
     "crates/jcode-base/src/provider/tests/model_resolution.rs": 2223,
+||||||| ce35c1c53
+    "crates/jcode-base/src/provider/tests.rs": 1276,
+    "crates/jcode-base/src/provider/tests/model_resolution.rs": 2223,
+=======
+    "crates/jcode-base/src/provider/tests.rs": 1393,
+    "crates/jcode-base/src/provider/tests/model_resolution.rs": 2292,
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-base/src/provider_catalog_tests.rs": 1350,
     "crates/jcode-base/src/session_tests/cases.rs": 3281,
     "crates/jcode-base/src/usage/tests.rs": 1271,
     "crates/jcode-harness-api-server/src/translate_tests.rs": 4087,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -55,16 +78,28 @@
     "crates/jcode-harness-api-server/src/translate_tests.rs": 4058,
 =======
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "crates/jcode-harness-api-server/src/translate_tests.rs": 4058,
+=======
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 2039,
 =======
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 2039,
 >>>>>>> fix/auto-retry-config
     "crates/jcode-provider-antigravity-runtime/src/antigravity_tests.rs": 1241,
+<<<<<<< HEAD
     "crates/jcode-provider-openrouter-runtime/src/openrouter_tests.rs": 3515,
+||||||| ce35c1c53
+    "crates/jcode-provider-openrouter-runtime/src/openrouter_tests.rs": 3510,
+=======
+    "crates/jcode-provider-openrouter-runtime/src/openrouter_tests.rs": 4062,
+    "crates/jcode-provider-openrouter-runtime/src/openrouter_tests/per_model_extra_body_tests.rs": 1333,
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-sdk/tests/client_behavior.rs": 1206,
     "crates/jcode-telemetry-core/src/tests.rs": 1799,
     "crates/jcode-tui/src/tui/app/commands_cloud_tests.rs": 1288,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1357,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
     "crates/jcode-tui/src/tui/app/tests.rs": 1951,
@@ -82,6 +117,13 @@
 =======
     "crates/jcode-tui/src/tui/app/tests.rs": 1950,
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/app/remote_tests.rs": 1312,
+    "crates/jcode-tui/src/tui/app/tests.rs": 1915,
+    "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1590,
+=======
+    "crates/jcode-tui/src/tui/app/tests.rs": 2146,
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1598,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_02/part_01.rs": 1215,
     "crates/jcode-tui/src/tui/app/tests/onboarding_eval.rs": 3306,
@@ -108,6 +150,7 @@
     "crates/jcode-tui/src/tui/session_picker_tests.rs": 2598,
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
 =======
     "crates/jcode-tui/src/tui/session_picker/loading_tests.rs": 1497,
@@ -121,11 +164,16 @@
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
 =======
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3590,
+=======
+>>>>>>> fix/custom_openai_compatible
     "crates/jcode-tui/src/tui/ui_messages/tests.rs": 3673,
     "crates/jcode-tui/src/tui/ui_tests/prepare.rs": 1278,
     "crates/jcode-tui/src/tui/ui_tests/tools.rs": 1476,
     "crates/jcode-tui/src/tui/ui_todo_stages_tests.rs": 1220,
     "src/cli/args/tests.rs": 1239,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -146,6 +194,11 @@
 =======
     "src/cli/commands_tests.rs": 1805
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "src/cli/commands_tests.rs": 1737
+=======
+    "src/cli/commands_tests.rs": 1805
+>>>>>>> fix/custom_openai_compatible
   },
   "version": 1
 }

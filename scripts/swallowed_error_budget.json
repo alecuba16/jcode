@@ -2,6 +2,7 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
   "total": 3982,
 ||||||| ce35c1c53
   "total": 3885,
@@ -18,8 +19,14 @@
 =======
   "total": 3980,
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+  "total": 3885,
+=======
+  "total": 3980,
+>>>>>>> fix/custom_openai_compatible
   "totals_by_pattern": {
     "dot_ok": 1595,
+<<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
@@ -45,6 +52,13 @@
 =======
     "let_underscore": 1433,
 >>>>>>> fix/cloud-lock-openat-enoent
+||||||| ce35c1c53
+    "dot_ok": 1544,
+    "let_underscore": 1403,
+    "unwrap_or_default": 938
+=======
+    "let_underscore": 1433,
+>>>>>>> fix/custom_openai_compatible
     "unwrap_or_default": 952
   },
   "tracked_files": {
