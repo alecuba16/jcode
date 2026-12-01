@@ -31,22 +31,15 @@ pub fn test_env_lock() -> &'static Mutex<()> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn lock_test_env() -> TestEnvGuard {
-    let guard = test_env_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    set_test_env_lock_held(true);
-    TestEnvGuard { guard }
-}
-
-#[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static TEST_ENV_LOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn set_test_env_lock_held(held: bool) {
-    TEST_ENV_LOCK_HELD.with(|cell| cell.set(held));
+    /// The real mutex guard is parked here while any same-thread nesting is
+    /// alive, so the lock stays held until the last `TestEnvGuard` drops,
+    /// regardless of drop order.
+    static TEST_ENV_LOCK_GUARD: std::cell::RefCell<Option<MutexGuard<'static, ()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Same-thread `lock_test_env` nesting depth. Zero means this thread does
+    /// not hold the lock.
+    static TEST_ENV_LOCK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// True only when the *current thread* holds `test_env_lock` (via
@@ -55,19 +48,51 @@ fn set_test_env_lock_held(held: bool) {
 /// concurrently scoped `JCODE_HOME`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_env_lock_held_by_current_thread() -> bool {
-    TEST_ENV_LOCK_HELD.with(|cell| cell.get())
+    TEST_ENV_LOCK_DEPTH.with(|cell| cell.get() > 0)
 }
 
+/// Reentrant guard for the shared test env lock.
+///
+/// Same-thread nesting parks the single real guard in a thread-local and
+/// releases it only when the last same-thread guard drops, so out-of-order
+/// drops cannot leave shared environment values unprotected. Cross-thread
+/// callers still serialize on the same mutex. Guards must stay on the
+/// acquiring thread (`!Send`), matching `std::sync::MutexGuard`.
 #[cfg(any(test, feature = "test-support"))]
 pub struct TestEnvGuard {
-    #[allow(dead_code)]
-    guard: MutexGuard<'static, ()>,
+    /// Keeps this guard `!Send`, like the `MutexGuard` it replaces.
+    _not_send: std::marker::PhantomData<*mut ()>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Drop for TestEnvGuard {
     fn drop(&mut self) {
-        set_test_env_lock_held(false);
+        let release = TEST_ENV_LOCK_DEPTH.with(|depth| {
+            let next = depth.get().saturating_sub(1);
+            depth.set(next);
+            next == 0
+        });
+        if release {
+            TEST_ENV_LOCK_GUARD.with(|slot| {
+                slot.borrow_mut().take();
+            });
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn lock_test_env() -> TestEnvGuard {
+    TEST_ENV_LOCK_DEPTH.with(|depth| {
+        if depth.get() == 0 {
+            let guard = test_env_lock()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            TEST_ENV_LOCK_GUARD.with(|slot| *slot.borrow_mut() = Some(guard));
+        }
+        depth.set(depth.get() + 1);
+    });
+    TestEnvGuard {
+        _not_send: std::marker::PhantomData,
     }
 }
 
