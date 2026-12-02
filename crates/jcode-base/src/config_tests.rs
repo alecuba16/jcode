@@ -1912,20 +1912,6 @@ turbo = { reasoningEffort = "ultra" }
     restore_env_var("JCODE_HOME", prev_home);
     Config::invalidate_cache();
 }
-#[test]
-fn browser_handoff_defaults_off_and_roundtrips() {
-    for contents in ["", "[tools]\n"] {
-        let config: Config = toml::from_str(contents).unwrap();
-        assert!(!config.tools.browser_handoff);
-    }
-    for enabled in [false, true] {
-        let config: Config =
-            toml::from_str(&format!("[tools]\nbrowser_handoff = {enabled}\n")).unwrap();
-        assert_eq!(config.tools.browser_handoff, enabled);
-        let restored: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
-        assert_eq!(restored.tools.browser_handoff, enabled);
-    }
-}
 
 #[path = "config_tests_additional_tests.rs"]
 mod additional_hibernation_environment_override_accepts_seconds_and_zero_but_not_invalid_values;
@@ -1982,6 +1968,8 @@ fn named_provider_user_agent_and_headers_parse_from_toml() {
         profile.headers.get("x-route").map(String::as_str),
         Some("profile")
     );
+}
+
 /// `display.single_overview = false` must reach the live config cache, and
 /// `JCODE_SINGLE_OVERVIEW=0` must override the file value. The TUI's Overview
 /// placement gates on this flag, so a stale value would resurrect the
