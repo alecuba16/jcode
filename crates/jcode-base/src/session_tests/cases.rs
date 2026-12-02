@@ -2218,29 +2218,38 @@ fn streaming_guard_creates_visible_macos_sleep_assertion() {
     let _home = EnvVarGuard::set("JCODE_HOME", temp.path());
 
     let reason = "Jcode streaming model response";
-    {
-        let _streaming = StreamingGuard::new("session_power");
-
+    // `pmset -g assertions` lists every process's assertions on the machine,
+    // and a live jcode daemon (the very session running these tests) holds
+    // the same-named assertion while it streams. Scope both checks to this
+    // process's own pid so the test stays hermetic on a jcode-driven machine.
+    let pid = std::process::id();
+    let own_assertions = || {
         let output = std::process::Command::new("pmset")
             .args(["-g", "assertions"])
             .output()
             .expect("pmset -g assertions should run on macOS");
         assert!(output.status.success(), "pmset should succeed");
         let stdout = String::from_utf8_lossy(&output.stdout);
+        stdout
+            .lines()
+            .filter(|line| line.contains(&format!("pid {pid}")))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    {
+        let _streaming = StreamingGuard::new("session_power");
+
+        let own = own_assertions();
         assert!(
-            stdout.contains(reason),
-            "pmset output should show the streaming assertion; output was:\n{stdout}"
+            own.contains(reason),
+            "pmset output should show this process's streaming assertion; own lines were:\n{own}"
         );
     }
 
-    let output = std::process::Command::new("pmset")
-        .args(["-g", "assertions"])
-        .output()
-        .expect("pmset -g assertions should run on macOS");
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let own = own_assertions();
     assert!(
-        !stdout.contains(reason),
-        "streaming assertion should be released after guard drop; output was:\n{stdout}"
+        !own.contains(reason),
+        "streaming assertion should be released after guard drop; own lines were:\n{own}"
     );
 }
 
