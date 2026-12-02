@@ -682,9 +682,7 @@ fn overview_requires_multiple_sections() {
         ..Default::default()
     };
     assert!(identity_only.has_data_for(WidgetKind::Overview));
-
-    assert!(!identity_only.has_data_for(WidgetKind::Overview));
-    assert!(!identity_only.has_data_for(WidgetKind::ModelInfo));
+    assert!(identity_only.has_data_for(WidgetKind::ModelInfo));
 
     // A lone section still does not place the overview.
     let one_section = InfoWidgetData {

@@ -3514,6 +3514,79 @@ fn handle_server_event_inner(
             app.handle_peer_user_message(&content);
             true
         }
+        ServerEvent::DecisionRequest {
+            request_id,
+            question,
+            options,
+            tool_call_id: _,
+        } => {
+            if !app.is_processing {
+                // The turn that raised this question already ended on this
+                // client (cancel, timeout auto-pick, or fatal error). The
+                // event only arrives now because decision forwarding runs
+                // through its own task, which can lag the turn-end event.
+                // The server-side reply channel is gone with the turn, so
+                // showing the chooser would lock the input box on a question
+                // whose answer goes nowhere.
+                crate::logging::warn(&format!(
+                    "Ignoring stale DecisionRequest {request_id}: the turn already stopped"
+                ));
+                return true;
+            }
+            let options: Vec<(String, Option<String>)> = options
+                .into_iter()
+                .map(|opt| (opt.label, opt.detail))
+                .collect();
+            if options.is_empty() {
+                crate::logging::warn("DecisionRequest with no options; ignoring");
+                return false;
+            }
+            app.push_display_message(DisplayMessage::system(format!("❓ {}", question)));
+            let new_decision = crate::tui::app::PendingDecision {
+                request_id,
+                question,
+                options,
+                selected: 0,
+                answer_draft: String::new(),
+            };
+            if app.pending_decision.is_some() {
+                // A second ask_user while the first chooser is still open (e.g.
+                // two calls inside one batch): queue it instead of dropping the
+                // first question's reply channel. Answered in order once the
+                // visible chooser resolves.
+                app.pending_decision_queue.push_back(new_decision);
+                app.set_status_notice("Another question is queued after the current one");
+                return true;
+            }
+            // The chooser owns the keyboard from here on. Close any open
+            // inline picker (e.g. the /model preview) so its floating overlay
+            // does not sit on top of the chooser and hide keys that now
+            // belong to the question. The composer draft is untouched, so
+            // editing the input after the answer reopens the picker.
+            if app
+                .inline_interactive_state
+                .as_ref()
+                .is_some_and(|picker| picker.preview)
+            {
+                app.inline_interactive_state = None;
+            }
+            // Scroll overlays (/help, changelog, model status, commit log,
+            // image preview) render instead of the chooser, so a hidden
+            // question would silently swallow Enter and auto-answer while
+            // the user believes they are reading the overlay. Close them so
+            // the question is visible before the chooser takes the keys.
+            app.panel_image_preview = None;
+            app.commit_log_overlay = None;
+            app.changelog_scroll = None;
+            app.help_scroll = None;
+            app.model_status_scroll = None;
+            app.pending_decision = Some(new_decision);
+            // The turn now blocks on the human: publish `blocked` over OSC 9
+            // so herdr/herdr-webui surface the pane as needing attention.
+            crate::tui::app::decision_osc9::emit_decision_osc9(true);
+            app.set_status_notice("Decision needed: pick a number, or type your own answer");
+            true
+        }
         _ => false,
     }
 }

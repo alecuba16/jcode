@@ -4,7 +4,6 @@ use crate::tui::info_widget::InfoWidgetData;
 /// Build widget data that yields a stable overview widget (runtime throughput + queue mode).
 fn sample_data() -> InfoWidgetData {
     InfoWidgetData {
-        session_name: Some("sauropod".to_string()),
         tokens_per_second: Some(42.0),
         queue_mode: Some(true),
         ..Default::default()

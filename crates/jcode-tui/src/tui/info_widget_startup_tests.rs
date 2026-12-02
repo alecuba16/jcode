@@ -33,9 +33,7 @@ fn startup_slots_keep_changes_at_same_row_as_runtime_then_usage_arrive() {
     let mut runtime = initial.clone();
     runtime.startup_runtime_pending = false;
     runtime.service_tier = Some("priority".into());
-    // The first snapshot fills both reserved runtime slots with detail facts.
-    // Session names and connection types no longer occupy runtime rows.
-    runtime.tokens_per_second = Some(42.0);
+    runtime.session_name = Some("otter".into());
     let mut ready = runtime.clone();
     ready.startup_usage_pending = false;
     ready.usage_info = Some(UsageInfo {
@@ -50,11 +48,8 @@ fn startup_slots_keep_changes_at_same_row_as_runtime_then_usage_arrive() {
         let inner = Rect::new(0, 0, width, 40);
         let frames: Vec<_> = [&initial, &runtime, &ready]
             .into_iter()
-            .map(|data| render_sections(data, inner, now_secs()))
+            .map(|data| render_sections(data, inner, super::now_secs()))
             .collect();
-        // The changes section is counts-only now (per-file rows live in the
-        // GitStatus dock), so the row to track across frames is the dirty
-        // counts row.
         let row = |lines: &Vec<Line<'static>>| {
             lines
                 .iter()
@@ -122,6 +117,9 @@ fn startup_runtime_slots_preserve_partial_and_extra_metadata() {
         startup_runtime_pending: true,
         ..Default::default()
     };
+    // The Overview's Models section no longer reserves a session-name row
+    // (the ◆ identity row lives in the session section), and the height is
+    // width-aware now, mirroring render_model_info_overview's wrapping.
     assert_eq!(overview_models_height(&data, 30), 0);
     data.session_name = Some("otter".into());
     assert_eq!(overview_models_height(&data, 30), 0);
@@ -131,8 +129,8 @@ fn startup_runtime_slots_preserve_partial_and_extra_metadata() {
     data.startup_runtime_pending = false;
     assert_eq!(overview_models_height(&data, 30), 2);
     data.session_name = None;
-    data.upstream_provider = None;
     data.connection_type = None;
+    data.upstream_provider = None;
     assert_eq!(overview_models_height(&data, 30), 0);
 }
 
@@ -160,7 +158,7 @@ fn startup_usage_slots_are_only_for_pending_openai_oauth() {
     };
     assert!(!data.has_data_for(WidgetKind::UsageLimits));
     assert_eq!(overview_models_height(&data, 30), 0);
-    assert!(render_sections(&data, Rect::new(0, 0, 30, 10), now_secs()).is_empty());
+    assert!(render_sections(&data, Rect::new(0, 0, 30, 10), super::now_secs()).is_empty());
 }
 
 #[test]
@@ -170,7 +168,7 @@ fn startup_placeholders_fit_even_zero_or_one_cell_width() {
         ..pending()
     };
     for width in 0..20 {
-        let lines = render_sections(&data, Rect::new(0, 0, width, 10), now_secs());
+        let lines = render_sections(&data, Rect::new(0, 0, width, 10), super::now_secs());
         assert_eq!(lines.len(), 4);
         for line in lines {
             let text = line_text(&line);
@@ -202,7 +200,7 @@ fn known_usage_and_limit_warning_override_startup_reservation() {
         let rows = crate::tui::info_widget_overview::render_overview_usage(&data, 40);
         assert_eq!(rows.len(), if limit_reached { 1 } else { 3 });
         assert!(!rows.iter().any(|line| line_text(line).contains("Loading")));
-        let all = render_sections(&data, Rect::new(0, 0, 40, 30), now_secs());
+        let all = render_sections(&data, Rect::new(0, 0, 40, 30), super::now_secs());
         assert_eq!(
             compute_page_layout(&data, 40, 30).max_page_height as usize,
             all.len()
