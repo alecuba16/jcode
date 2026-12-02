@@ -74,9 +74,8 @@ pub(crate) fn gather_git_info_in(dir: Option<&std::path::Path>) -> Option<GitInf
         "--shortstat",
         "--format=%x1e%h%x1f%ct%x1f%s",
     ]);
-    // Commits made while this jcode process has been running: the Overview's
-    // merged commits row counts session work, not the branch's whole history.
-    // The start stamp is captured once so every probe agrees on the window.
+    // Commits made while this jcode process has been running; the stamp is
+    // captured once so every probe agrees on the session window.
     let session_since = *SESSION_START_EPOCH.get_or_init(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

@@ -157,9 +157,8 @@ fn persisted_session_widget_matches_real_margin_engine_and_buffer() {
     stored.short_name = Some(session.short_name.clone());
     stored.model = session.model.clone();
     stored.provider_key = session.provider_key.clone();
-    // Session identity belongs to the status line, but the fork's Runtime
-    // panel also carries the ◆ session-identity row as a real fact, so bare
-    // identity data yields exactly the Runtime widget and nothing else.
+    // The fork's Runtime panel carries the ◆ session-identity row as a real
+    // fact, so bare identity data yields exactly the Runtime widget.
     let identity_only = persisted_info_from_snapshot(&stored, None);
     assert_eq!(
         identity_only.available_widgets(),

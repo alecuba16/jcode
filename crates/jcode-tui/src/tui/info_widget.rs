@@ -2700,11 +2700,8 @@ fn render_git_summary_rows(data: &InfoWidgetData, width: u16, _now: i64) -> Vec<
     };
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    // One merged commits row: how many commits this session made and the
-    // lines they changed, plus any older commits still waiting to be pushed.
-    // Unpushed and branch-total counts lived in two rows before, both
-    // duplicating the recent-commit sample; the session window is the real
-    // number of "commits I made" and its +/− sums are exact, not a sample.
+    // One merged commits row: session commits with exact summed lines plus
+    // older unpushed ones, replacing the two rows that sampled recent commits.
     let session_commits = &git.session_commits;
     let session_count = session_commits.len();
     let session_added: usize = session_commits

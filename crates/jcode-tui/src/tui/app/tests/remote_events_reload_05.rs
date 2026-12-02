@@ -660,10 +660,8 @@ fn scheduling_and_remote_done_accept_documented_stops_and_requested_only_results
                 goals[0].stopping_evidence = Some(
                     "USB read-back passed. Target laptop is unavailable; no further check is possible.".into(),
                 );
-                // A delivered requested-only result needs no further ownership
-                // work. A stopped-but-undelivered goal only retires its gap
-                // when the agent never promised follow-through; the arms here
-                // keep the broader autonomy so the ownership nudge still fires.
+                // Requested-only delivered goals need no ownership work; the
+                // arms here keep broader autonomy so the ownership nudge fires.
                 if maturity == crate::todo::IterationMaturity::OutcomeReached {
                     goals[0].autonomy = Some(crate::todo::Autonomy::RequestedOnly);
                     goals[0].delivery_state = Some(crate::todo::DeliveryState::Delivered);

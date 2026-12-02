@@ -2237,8 +2237,8 @@ fn mergeable_anchor_yields_when_overview_arrives() {
 }
 
 /// The merged commits row counts session work: commits made since this
-/// process started plus their summed lines, with pre-session unpushed commits
-/// folded into the same row. The branch-total row is gone.
+/// process started plus their summed lines, with older unpushed ones folded
+/// into the same row.
 #[test]
 fn git_summary_merges_session_commits_into_one_row() {
     use super::{GitInfo, RecentCommit, render_sections};

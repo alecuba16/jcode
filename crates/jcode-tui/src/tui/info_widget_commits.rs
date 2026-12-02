@@ -88,8 +88,7 @@ fn render_commits_at(data: &InfoWidgetData, inner: Rect, now: i64) -> Framed {
         .collect();
 
     let mut framed = Framed::body(lines).title(frame::label("Commits"));
-    // Footer carries the session totals: commits made while this jcode
-    // process has run and their summed lines, matching the Overview's merged
+    // Footer carries the session totals, matching the Overview's merged
     // row instead of repeating the raw ahead count.
     let session = &info.session_commits;
     if !session.is_empty() {
