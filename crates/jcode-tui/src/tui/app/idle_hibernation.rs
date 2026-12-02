@@ -506,6 +506,9 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect();
         assert!(screen.contains("Hibernated"));
+        // Only Linux and Windows expose process memory to the snapshot, so
+        // the private-memory notice is absent elsewhere.
+        #[cfg(any(target_os = "linux", windows))]
         assert!(screen.contains("private mem"));
         let snapshot = app.hibernation_frame().unwrap().clone();
         app.enter_idle_hibernation(Some(&Buffer::empty(Rect::new(0, 0, 5, 5))));

@@ -92,11 +92,6 @@ fn copy_shortcut_and_result_are_visible() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    // The resume-card footer is capped at 52 columns, so "y copy ID" no longer
-    // fits the fitted hint line. Whole segments drop instead of clipping.
-    assert!(text.contains("Enter open · Ctrl+Enter new terminal · q close"));
-    assert!(!text.contains("y copy ID"));
-
     assert!(
         text.contains("y copy ID"),
         "footer missing copy shortcut: {text}"

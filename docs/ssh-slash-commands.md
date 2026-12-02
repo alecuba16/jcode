@@ -78,6 +78,10 @@ A blocked command must not silently execute against the laptop.
 | `/remote` | Runtime | Manage the VM gateway status, pairing and config. Changes may require coordinated server restart, never automatic laptop restart. |
 | `/git` | Wire | `/git` and `/git status` run fixed `git status --short --branch` through daemon input-shell, using daemon CWD. Other arguments are rejected. |
 | `/colors`, `/color`, `/alignment`, `/latex`, `/thinking-display`, `/thinking`, `/reasoning`, `/compact-notifications`, `/show-agentgrep-output`, `/tool-call-details` | UI | Client presentation preferences intentionally belong to the displaying terminal. Saved settings affect the laptop UI, never VM session storage. |
+| `/overview` | UI | Toggle the consolidated Overview panel on the displaying terminal. The saved choice lives in the laptop's config, not VM session storage. |
+| `/theme` | UI | Pick the color theme (light/dark/system) for the displaying terminal. Saved to the laptop config, not VM session storage. |
+| `/settings` | UI + Wire | Inspect the decision chooser and decision timeout settings active on the client. Saved defaults live in laptop config; the risk gate reflects daemon policy. |
+| `/mcp` | UI | List and toggle the laptop's own MCP servers (client-side config file). Not a VM session tool. |
 | `/hotkeys`, `/keys`, `/keybindings` | UI | Inspect the displaying terminal's keys and personal hotkey usage, not VM keyboard state. |
 | `/terminal-setup` | UI | Configure the terminal displaying the client. This intentionally changes client terminal settings, not VM settings. |
 | `/commit`, `/merge`, `/commit-push`, `/commit-and-push` | Prompt | Agent executes git operations on the VM. These are not client-side git invocations. |
@@ -93,6 +97,7 @@ A blocked command must not silently execute against the laptop.
 | `/cls`, `/clear-view` | UI | Clear the rendered view without dropping remote context. |
 | `/rewind` | Wire + UI | History display is client snapshot, rewind N and undo target the daemon. |
 | `/poke`, `/improve`, `/refactor` | Runtime | Persisted daemon-owned follow-up policy and workflow state. Status/stop controls do not require waiting for an active turn to complete. |
+| `/memory_optimize` | Runtime | Queue a daemon-session memory optimization pass or toggle automatic passes (run/on/off/status). Session work runs where the session lives. |
 | `/plan` | Prompt | Plan instruction sent to the VM. Can interrupt an active turn. |
 | `/compact` | Wire | Compaction and session compaction-mode changes happen on the daemon. |
 | `/fix` | Runtime | Recover the attached daemon session using host conversation state. |

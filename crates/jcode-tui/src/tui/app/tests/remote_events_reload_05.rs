@@ -657,21 +657,19 @@ fn scheduling_and_remote_done_accept_documented_stops_and_requested_only_results
                 save_unfinished_ownership_fixture(&session_id);
                 let mut goals = crate::todo::load_goals(&session_id).unwrap();
                 goals[0].iteration_maturity = Some(maturity);
-                goals[0].autonomy = Some(crate::todo::Autonomy::RequestedOnly);
                 goals[0].stopping_evidence = Some(
                     "USB read-back passed. Target laptop is unavailable; no further check is possible.".into(),
                 );
-                // A partial outcome needs an explicit impossibility reason:
-                // iteration stopping evidence alone does not retire delivery.
-                // Requested-only success needs no additional ownership work.
+                // A delivered requested-only result needs no further ownership
+                // work. A stopped-but-undelivered goal only retires its gap
+                // when the agent never promised follow-through; the arms here
+                // keep the broader autonomy so the ownership nudge still fires.
                 if maturity == crate::todo::IterationMaturity::OutcomeReached {
+                    goals[0].autonomy = Some(crate::todo::Autonomy::RequestedOnly);
                     goals[0].delivery_state = Some(crate::todo::DeliveryState::Delivered);
                     goals[0].stopping_evidence = None;
                 } else {
-                    goals[0].cannot_complete = Some(
-                        "The requested target-laptop check is impossible without the unavailable laptop."
-                            .into(),
-                    );
+                    goals[0].autonomy = Some(crate::todo::Autonomy::NecessaryFollowthrough);
                 }
                 goals[0].difficulty = Some(crate::todo::Difficulty::Complex);
                 crate::todo::save_goals(&session_id, &goals).unwrap();
@@ -750,7 +748,7 @@ fn documented_iteration_stops_do_not_retire_partially_delivered_goals() {
             save_unfinished_ownership_fixture(&app.session.id);
             let mut goals = crate::todo::load_goals(&app.session.id).unwrap();
             goals[0].iteration_maturity = Some(maturity);
-            goals[0].autonomy = Some(crate::todo::Autonomy::RequestedOnly);
+            goals[0].autonomy = Some(crate::todo::Autonomy::NecessaryFollowthrough);
             goals[0].stopping_evidence = Some(
                 "The current approach stopped; the requested outcome is not yet delivered.".into(),
             );
