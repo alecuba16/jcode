@@ -129,8 +129,8 @@ fn startup_runtime_slots_preserve_partial_and_extra_metadata() {
     data.startup_runtime_pending = false;
     assert_eq!(overview_models_height(&data, 30), 2);
     data.session_name = None;
-    data.connection_type = None;
     data.upstream_provider = None;
+    data.connection_type = None;
     assert_eq!(overview_models_height(&data, 30), 0);
 }
 
