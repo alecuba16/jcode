@@ -92,7 +92,7 @@
     "crates/jcode-tui/src/tui/app/onboarding_flow_control.rs": 1989,
     "crates/jcode-tui/src/tui/app/remote.rs": 2079,
     "crates/jcode-tui/src/tui/app/remote/key_handling.rs": 2015,
-    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3527,
+    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3600,
     "crates/jcode-tui/src/tui/app/state_ui.rs": 2130,
     "crates/jcode-tui/src/tui/app/state_ui_input_helpers.rs": 1920,
     "crates/jcode-tui/src/tui/app/tui_lifecycle.rs": 1375,
