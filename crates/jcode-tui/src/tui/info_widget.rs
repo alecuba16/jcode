@@ -815,6 +815,8 @@ pub struct InfoWidgetData {
     pub swarm_info: Option<SwarmInfo>,
     /// Background tasks status
     pub background_info: Option<BackgroundInfo>,
+    /// Connected MCP servers with their tool counts.
+    pub mcp_servers: Vec<(String, usize)>,
     /// Subscription usage info
     pub usage_info: Option<UsageInfo>,
     /// Show consumed rather than remaining percentages in usage limits.
@@ -899,6 +901,7 @@ impl InfoWidgetData {
             && self.memory_info.is_none()
             && self.swarm_info.is_none()
             && self.background_info.is_none()
+            && self.mcp_servers.is_empty()
             && self.diagrams.is_empty()
             && self.cloud_info.is_none()
             && self.workspace_rows.is_empty()
@@ -958,6 +961,12 @@ impl InfoWidgetData {
                 {
                     sections += 1;
                 }
+                // The MCP server list is a full detail section on its own: a
+                // session with only MCP servers connected still shows the
+                // overview as a join of status facts plus the MCP list.
+                if !self.mcp_servers.is_empty() {
+                    sections += 1;
+                }
                 // Queue mode rides the Models section's ⏳ row (see
                 // `runtime_rows`), so it must not count as a second section:
                 // `queue_mode = Some(false)` renders nothing and contributes
@@ -997,8 +1006,9 @@ impl InfoWidgetData {
                 {
                     sections += 1;
                 }
-                // Only useful as a "join" mode when there are multiple sections.
-                sections >= 2
+                // Only useful as a "join" mode when there are multiple sections,
+                // or when the MCP list is the single detail section.
+                sections >= 2 || (!self.mcp_servers.is_empty() && sections >= 1)
             }
             WidgetKind::MemoryActivity => self
                 .memory_info
@@ -2267,6 +2277,12 @@ fn render_sections(data: &InfoWidgetData, inner: Rect, now: i64) -> Vec<Line<'st
     // so the panel keeps task visibility without the standalone list.
     lines.extend(render_background_summary_row(data, inner.width));
 
+    // 6c. MCP servers: one compact row listing connected servers with tool
+    // counts, falling back to multiline when the panel is narrow.
+    if !data.mcp_servers.is_empty() {
+        lines.extend(render_mcp_servers_line(&data.mcp_servers, inner.width));
+    }
+
     // 7. Service tier + usage limits bars, when available. Cost-based usage
     // rows also carry the session's avg tok/s, and the separate spend row
     // above is suppressed, so the tokens facts appear exactly once.
@@ -2353,6 +2369,63 @@ fn icon_row(
             Style::default().fg(text_color),
         ),
     ])
+}
+
+/// One compact row for connected MCP servers, falling back to a multiline
+/// list when the panel is too narrow for a single line.
+fn render_mcp_servers_line(servers: &[(String, usize)], width: u16) -> Vec<Line<'static>> {
+    let w = width as usize;
+    let full_parts: Vec<String> = servers
+        .iter()
+        .map(|(name, count)| {
+            if *count > 0 {
+                format!("{} ({} tools)", name, count)
+            } else {
+                format!("{} (...)", name)
+            }
+        })
+        .collect();
+    let full = format!("mcp: {}", full_parts.join(", "));
+    if UnicodeWidthStr::width(full.as_str()) <= w {
+        return vec![Line::from(Span::styled(
+            full,
+            Style::default().fg(rgb(100, 180, 220)),
+        ))];
+    }
+    let short_parts: Vec<String> = servers
+        .iter()
+        .map(|(name, count)| {
+            if *count > 0 {
+                format!("{}({})", name, count)
+            } else {
+                format!("{}(…)", name)
+            }
+        })
+        .collect();
+    let short = format!("mcp: {}", short_parts.join(" "));
+    if UnicodeWidthStr::width(short.as_str()) <= w {
+        return vec![Line::from(Span::styled(
+            short,
+            Style::default().fg(rgb(100, 180, 220)),
+        ))];
+    }
+    // Multi-line: header + one server per line.
+    let mut lines = vec![Line::from(Span::styled(
+        clip(&format!("mcp: {} servers", servers.len()), w),
+        Style::default().fg(rgb(100, 180, 220)),
+    ))];
+    for (name, count) in servers {
+        let entry = if *count > 0 {
+            format!("  {} ({} tools)", name, count)
+        } else {
+            format!("  {} (...)", name)
+        };
+        lines.push(Line::from(Span::styled(
+            clip(&entry, w),
+            Style::default().fg(rgb(100, 180, 220)),
+        )));
+    }
+    lines
 }
 
 /// Background tasks as one Overview row: running count plus the newest task

@@ -2254,7 +2254,11 @@ impl App {
             && key_char_eq_ignore_ascii_case(code, 'm'))
             || crate::tui::keybind::shortcut_char_for_macos_option_key(code, modifiers)
                 == Some('m');
-        if is_default || is_favorite || is_memory {
+        // Alt+S marks the sidecar model; Ctrl+S stays free for the swarm model
+        // sub-picker.
+        let is_sidecar =
+            modifiers.contains(KeyModifiers::ALT) && key_char_eq_ignore_ascii_case(code, 's');
+        if is_default || is_favorite || is_memory || is_sidecar {
             self.handle_inline_interactive_key(code, modifiers)?;
             return Ok(true);
         }
@@ -3655,6 +3659,7 @@ impl App {
                 // macOS default Option behavior inserts `µ` (no ALT modifier);
                 // the fallback maps it back, matching the global toggle.
                 self.toggle_selected_model_memory();
+            }
             code if modifiers.contains(KeyModifiers::ALT)
                 && key_char_eq_ignore_ascii_case(code, 's') =>
             {

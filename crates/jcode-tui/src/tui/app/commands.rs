@@ -3547,6 +3547,12 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
 
     let rest = trimmed.strip_prefix("/settings").unwrap_or_default().trim();
 
+    // Risk-gate arms handle their own usage; fall through to the
+    // decision-chooser settings when the request is not about risk-gate.
+    if handle_settings_risk_gate(app, rest) {
+        return true;
+    }
+
     if rest.is_empty() || matches!(rest, "show" | "status") {
         // The "Saved default" lines must show what the file says, not the
         // effective values: `Config::load()` already applies env overrides,
@@ -3571,6 +3577,13 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
         let timeout_effective = match &timeout_env {
             Some(raw) => raw.trim().parse::<u64>().unwrap_or(decision_timeout_saved),
             None => decision_timeout_saved,
+        };
+        use crate::config::risk_gate;
+        let risk_gate_saved = crate::config::Config::load().provider.risk_gate_enabled;
+        let risk_gate_env = risk_gate::env_override_raw();
+        let risk_gate_effective = match &risk_gate_env {
+            Some(raw) => risk_gate::env_allows_gate(raw),
+            None => risk_gate_saved,
         };
         let mut msg = String::from("Settings:\n");
         msg.push_str(&format!(
@@ -3619,8 +3632,31 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
             ));
         }
 
+        msg.push_str(&format!(
+            "\nRisk Gate ..... {}\n",
+            if risk_gate_effective {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ));
+        msg.push_str(&format!(
+            "Saved default: {}\n",
+            if risk_gate_saved {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ));
+        if let Some(env) = &risk_gate_env {
+            msg.push_str(&format!(
+                "Env override (JCODE_RISK_GATE_ENABLED={}): active\n",
+                env
+            ));
+        }
+
         msg.push_str(
-            "\nUse /settings decisions on|off and /settings decision-timeout <secs|0> for the chooser.",
+            "\nUse /settings decisions on|off and /settings decision-timeout <secs|0> for the chooser.\nUse /settings risk-gate on or /settings risk-gate off to toggle the risk gate.",
         );
         app.push_display_message(DisplayMessage::system(msg));
         return true;
@@ -3703,32 +3739,13 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
     app.push_display_message(DisplayMessage::error(
         "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>"
             .to_string(),
-        use crate::config::risk_gate;
-        let saved = crate::config::Config::load().provider.risk_gate_enabled;
-        let env_override = risk_gate::env_override_raw();
-        let effective = match &env_override {
-            Some(raw) => risk_gate::env_allows_gate(raw),
-            None => saved,
-        };
-        let mut msg = format!(
-            "Settings:\n\nRisk Gate ..... {}\n",
-            if effective { "enabled" } else { "disabled" }
-        );
-        msg.push_str(&format!(
-            "Saved default: {}\n",
-            if saved { "enabled" } else { "disabled" }
-        ));
-        if let Some(env) = &env_override {
-            msg.push_str(&format!(
-                "Env override (JCODE_RISK_GATE_ENABLED={}): active\n",
-                env
-            ));
-        }
-        msg.push_str("\nUse /settings risk-gate on or /settings risk-gate off to toggle.");
-        app.push_display_message(DisplayMessage::system(msg));
-        return true;
-    }
+    ));
+    return true;
+}
 
+/// Handle the risk-gate arm of `/settings`. Returns false when `rest` is not
+/// a risk-gate request so the decision-chooser settings can fall through.
+fn handle_settings_risk_gate(app: &mut App, rest: &str) -> bool {
     if let Some(value) = rest.strip_prefix("risk-gate ") {
         let enabled = match value.trim().to_lowercase().as_str() {
             "on" | "true" | "enable" | "enabled" | "1" => true,
@@ -3764,14 +3781,13 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
         return true;
     }
 
-    app.push_display_message(DisplayMessage::error(
-        "Usage: /settings (show), /settings risk-gate on, /settings risk-gate off".to_string(),
-    ));
-    true
+    false
 }
 
 pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
     if handle_settings_command(app, trimmed) {
+        return true;
+    }
     if handle_theme_command(app, trimmed) {
         return true;
     }

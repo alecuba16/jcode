@@ -432,7 +432,7 @@ mod settings {
     use crate::tui::app::commands_dispatch::dispatch_local_command;
     use crate::tui::app::tests::create_test_app;
 
-    fn lock_shared_state() -> std::sync::MutexGuard<'static, ()> {
+    fn lock_shared_state() -> crate::storage::TestEnvGuard {
         crate::storage::lock_test_env()
     }
 
@@ -586,14 +586,40 @@ mod settings {
             assert!(
                 output.contains("Usage"),
                 "non-numeric timeout should show usage, got: {output}"
-/// Behavioral tests for `/settings risk-gate`, driven through the real `App`
-/// dispatch path to cover what a user types: show status, toggle on/off,
-/// persistence, and error handling.
-mod settings {
+            );
+        });
+    }
+
+    #[test]
+    fn settings_unknown_subcommand_shows_usage() {
+        with_clean_config(|| {
+            let mut app = create_test_app();
+            assert!(dispatch_local_command(&mut app, "/settings frobnicate"));
+            let output = last_message(&app);
+            assert!(
+                output.contains("Usage"),
+                "unknown subcommand should show usage, got: {output}"
+            );
+        });
+    }
+
+    #[test]
+    fn non_settings_command_is_not_swallowed() {
+        with_clean_config(|| {
+            let mut app = create_test_app();
+            assert!(
+                !dispatch_local_command(&mut app, "/setting"),
+                "/setting must not be claimed by /settings"
+            );
+        });
+    }
+}
+
+mod settings_risk_gate {
     use crate::tui::app::commands_dispatch::dispatch_local_command;
     use crate::tui::app::tests::create_test_app;
 
-    fn lock_shared_state() -> std::sync::MutexGuard<'static, ()> {
+    fn lock_shared_state() -> crate::storage::TestEnvGuard {
         crate::storage::lock_test_env()
     }
 

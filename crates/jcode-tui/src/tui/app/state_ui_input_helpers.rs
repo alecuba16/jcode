@@ -1189,6 +1189,8 @@ impl App {
                 }
             }
             return self.rank_suggestions(input, suggestions);
+        }
+
         if prefix.starts_with("/theme ") {
             return self.rank_suggestions(
                 input,
