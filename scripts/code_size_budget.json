@@ -99,7 +99,7 @@
     "crates/jcode-tui/src/tui/app/tui_state.rs": 2924,
     "crates/jcode-tui/src/tui/app/turn.rs": 1675,
     "crates/jcode-tui/src/tui/backend.rs": 1498,
-    "crates/jcode-tui/src/tui/info_widget.rs": 3061,
+    "crates/jcode-tui/src/tui/info_widget.rs": 3012,
     "crates/jcode-tui/src/tui/mod.rs": 2272,
     "crates/jcode-tui/src/tui/session_picker.rs": 2647,
     "crates/jcode-tui/src/tui/session_picker/loading.rs": 3475,

@@ -88,19 +88,39 @@ fn render_commits_at(data: &InfoWidgetData, inner: Rect, now: i64) -> Framed {
         .collect();
 
     let mut framed = Framed::body(lines).title(frame::label("Commits"));
-    let unpushed = info.recent_commits.iter().filter(|c| c.unpushed).count();
-    // `ahead` counts past the fetched window; prefer it when larger.
-    let unpushed = unpushed.max(info.ahead);
-    if unpushed > 0 {
+    // Footer carries the session totals: commits made while this jcode
+    // process has run and their summed lines, matching the Overview's merged
+    // row instead of repeating the raw ahead count.
+    let session = &info.session_commits;
+    if !session.is_empty() {
+        let added: usize = session.iter().map(|c| c.added.unwrap_or(0)).sum();
+        let removed: usize = session.iter().map(|c| c.removed.unwrap_or(0)).sum();
         framed = framed.footer_right(Span::styled(
-            format!("↑{unpushed} unpushed"),
+            format!(
+                "↑{} +{} −{}",
+                session.len(),
+                super::compact_token_count(added as u64),
+                super::compact_token_count(removed as u64)
+            ),
             Style::default().fg(rgb(140, 180, 255)),
         ));
+    } else {
+        let unpushed = info.recent_commits.iter().filter(|c| c.unpushed).count();
+        // `ahead` counts past the fetched window; prefer it when larger.
+        let unpushed = unpushed.max(info.ahead);
+        if unpushed > 0 {
+            framed = framed.footer_right(Span::styled(
+                format!("↑{unpushed} unpushed"),
+                Style::default().fg(rgb(140, 180, 255)),
+            ));
+        }
     }
     let hidden = info.recent_commits.len() - rows;
+    let all_pushed =
+        session.is_empty() && info.recent_commits.iter().all(|c| !c.unpushed) && info.ahead == 0;
     if hidden > 0 {
         framed = framed.footer(frame::more(hidden));
-    } else if unpushed == 0 {
+    } else if all_pushed {
         framed = framed.footer(frame::dim("all pushed"));
     }
     framed
@@ -236,6 +256,28 @@ mod tests {
 
     fn text(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn footer_reports_session_totals_once_commits_exist() {
+        let mut d = data(
+            vec![
+                commit("e4b4d3a", "session work lands", 120, true),
+                commit("4f6bf8e", "replay reasoning", 4000, false),
+            ],
+            2,
+        );
+        // Two commits made this session: 2×(+120 −46).
+        let git = d.git_info.as_mut().unwrap();
+        git.session_commits = vec![
+            commit("e4b4d3a", "session work lands", 120, true),
+            commit("ff90a12", "second session commit", 300, true),
+        ];
+        let f = render_commits_at(&d, Rect::new(0, 0, 60, 8), NOW);
+        assert!(
+            text(f.footer_right.as_ref().unwrap()).contains("↑2 +240 −92"),
+            "footer must carry session commit count and summed lines"
+        );
     }
 
     #[test]

@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Epoch second this process first ran a git probe; commits made after it
+/// count as "this session's" work.
+static SESSION_START_EPOCH: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
 /// Git status for `dir` (or the process working directory when `None`).
 ///
 /// The probe gates the branch, dirty counts, and commit widgets on startup,
@@ -70,10 +74,24 @@ pub(crate) fn gather_git_info_in(dir: Option<&std::path::Path>) -> Option<GitInf
         "--shortstat",
         "--format=%x1e%h%x1f%ct%x1f%s",
     ]);
-    // Total commits reachable from HEAD, for the Overview's summary row.
-    // One extra process in the existing concurrent batch, latency-bound by
-    // the slowest child.
-    let total_child = spawn(&["rev-list", "--count", "HEAD"]);
+    // Commits made while this jcode process has been running: the Overview's
+    // merged commits row counts session work, not the branch's whole history.
+    // The start stamp is captured once so every probe agrees on the window.
+    let session_since = *SESSION_START_EPOCH.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    });
+    let session_child = spawn(&[
+        "log",
+        "--since",
+        &format!("@{session_since}"),
+        "-n",
+        "50",
+        "--shortstat",
+        "--format=%x1e%h%x1f%ct%x1f%s",
+    ]);
 
     let branch = collect(branch_child)
         .map(|b| b.trim().to_string())
@@ -171,9 +189,9 @@ pub(crate) fn gather_git_info_in(dir: Option<&std::path::Path>) -> Option<GitInf
         .map(|text| parse_recent_commits(&text, ahead))
         .unwrap_or_default();
 
-    let total_commits = collect(total_child)
-        .and_then(|text| text.trim().parse::<usize>().ok())
-        .filter(|count| *count > 0);
+    let session_commits = collect(session_child)
+        .map(|text| parse_recent_commits(&text, 0))
+        .unwrap_or_default();
 
     Some(GitInfo {
         branch,
@@ -188,7 +206,7 @@ pub(crate) fn gather_git_info_in(dir: Option<&std::path::Path>) -> Option<GitInf
         removed_total,
         repo_root,
         recent_commits,
-        total_commits,
+        session_commits,
     })
 }
 

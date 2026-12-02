@@ -680,9 +680,9 @@ pub struct GitInfo {
     pub repo_root: Option<std::path::PathBuf>,
     /// Most recent commits on HEAD, newest first.
     pub recent_commits: Vec<RecentCommit>,
-    /// Total commits reachable from HEAD. `None` when the probe could not
-    /// count (shallow clone, unborn branch).
-    pub total_commits: Option<usize>,
+    /// Commits made since this process started, newest first: the merged
+    /// commits row reports session work, not the branch's whole history.
+    pub session_commits: Vec<RecentCommit>,
 }
 
 /// One commit for the Commits widget.
@@ -2320,7 +2320,8 @@ fn render_sections(data: &InfoWidgetData, inner: Rect, now: i64) -> Vec<Line<'st
     // 9. Memory list: newest stored previews, capped.
     lines.extend(render_memory_list(data, inner.width));
 
-    // 10. Git: unpushed commits (+/- summed), dirty tree (+/-), total commits.
+    // 10. Git: session commits (+/- summed, older unpushed folded in),
+    // dirty tree (+/-).
     lines.extend(render_git_summary_rows(data, inner.width, now));
 
     // 11. Working swarm agent names, capped.
@@ -2699,44 +2700,37 @@ fn render_git_summary_rows(data: &InfoWidgetData, width: u16, _now: i64) -> Vec<
     };
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    // Unpushed commits with summed +/− lines. `ahead` is the true count
-    // from `rev-list`; the recent-log sample only holds the eight newest
-    // commits, so its line totals cover every unpushed commit only while
-    // `ahead` fits inside the sample.
-    let unpushed: Vec<&RecentCommit> = git
-        .recent_commits
+    // One merged commits row: how many commits this session made and the
+    // lines they changed, plus any older commits still waiting to be pushed.
+    // Unpushed and branch-total counts lived in two rows before, both
+    // duplicating the recent-commit sample; the session window is the real
+    // number of "commits I made" and its +/− sums are exact, not a sample.
+    let session_commits = &git.session_commits;
+    let session_count = session_commits.len();
+    let session_added: usize = session_commits
         .iter()
-        .filter(|commit| commit.unpushed)
-        .collect();
-    let unpushed_count = if git.ahead > 0 {
-        git.ahead
-    } else {
-        unpushed.len()
-    };
-    if unpushed_count > 0 {
-        let added: usize = unpushed
-            .iter()
-            .map(|commit| commit.added.unwrap_or(0))
-            .sum();
-        let removed: usize = unpushed
-            .iter()
-            .map(|commit| commit.removed.unwrap_or(0))
-            .sum();
-        let text = if unpushed.is_empty() {
-            format!("{unpushed_count} unpushed")
-        } else if unpushed_count > unpushed.len() {
+        .map(|commit| commit.added.unwrap_or(0))
+        .sum();
+    let session_removed: usize = session_commits
+        .iter()
+        .map(|commit| commit.removed.unwrap_or(0))
+        .sum();
+    // Unpushed commits made before this session started, when the branch
+    // was already ahead of its upstream at launch.
+    let older_ahead = git.ahead.saturating_sub(session_count);
+    if session_count > 0 || git.ahead > 0 {
+        let mut text = if session_count > 0 {
             format!(
-                "{unpushed_count} unpushed · recent +{} −{}",
-                compact_line_count(added),
-                compact_line_count(removed)
+                "{session_count} commits · +{} −{}",
+                compact_line_count(session_added),
+                compact_line_count(session_removed)
             )
         } else {
-            format!(
-                "{unpushed_count} unpushed · +{} −{}",
-                compact_line_count(added),
-                compact_line_count(removed)
-            )
+            format!("{} unpushed", git.ahead)
         };
+        if older_ahead > 0 {
+            text = format!("{text} · {older_ahead} older unpushed");
+        }
         lines.push(icon_row(
             "⬆",
             rgb(255, 200, 100),
@@ -2757,49 +2751,6 @@ fn render_git_summary_rows(data: &InfoWidgetData, width: u16, _now: i64) -> Vec<
         lines.push(icon_row(
             "🌲",
             rgb(120, 220, 160),
-            &text,
-            rgb(180, 180, 190),
-            width,
-        ));
-    }
-
-    // Total commits on the branch: plain count plus the summed +/− lines
-    // across the recent-commit window, so the row carries both the number of
-    // commits and the line totals like the rows above it. The line totals
-    // only cover every commit while the recent window holds them all;
-    // otherwise the figures are labeled as a recent sample so they are not
-    // mistaken for the branch totals.
-    if let Some(total) = git.total_commits
-        && total > 0
-    {
-        let added: usize = git
-            .recent_commits
-            .iter()
-            .map(|c| c.added.unwrap_or(0))
-            .sum();
-        let removed: usize = git
-            .recent_commits
-            .iter()
-            .map(|c| c.removed.unwrap_or(0))
-            .sum();
-        let text = if git.recent_commits.is_empty() {
-            format!("{total} commits")
-        } else if git.recent_commits.len() >= total {
-            format!(
-                "{total} commits · +{} −{}",
-                compact_line_count(added),
-                compact_line_count(removed)
-            )
-        } else {
-            format!(
-                "{total} commits · recent +{} −{}",
-                compact_line_count(added),
-                compact_line_count(removed)
-            )
-        };
-        lines.push(icon_row(
-            "Σ",
-            rgb(140, 180, 255),
             &text,
             rgb(180, 180, 190),
             width,

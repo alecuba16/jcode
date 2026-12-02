@@ -355,14 +355,9 @@ pub(super) fn compact_git_summary_height(data: &InfoWidgetData) -> u16 {
     let Some(git) = data.git_info.as_ref() else {
         return 0;
     };
-    let unpushed = git
-        .recent_commits
-        .iter()
-        .filter(|commit| commit.unpushed)
-        .count();
-    u16::from(unpushed > 0 || git.ahead > 0)
-        + u16::from(git.dirty_total > 0)
-        + u16::from(git.total_commits.is_some_and(|total| total > 0))
+    // One merged commits row (session commits plus older unpushed), then
+    // the dirty-tree row.
+    u16::from(!git.session_commits.is_empty() || git.ahead > 0) + u16::from(git.dirty_total > 0)
 }
 
 /// Overview rows used by the agent-name list, mirroring

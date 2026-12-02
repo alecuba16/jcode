@@ -2236,6 +2236,72 @@ fn mergeable_anchor_yields_when_overview_arrives() {
     );
 }
 
+/// The merged commits row counts session work: commits made since this
+/// process started plus their summed lines, with pre-session unpushed commits
+/// folded into the same row. The branch-total row is gone.
+#[test]
+fn git_summary_merges_session_commits_into_one_row() {
+    use super::{GitInfo, RecentCommit, render_sections};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let session_commit = |hash: &str, a: u64, r: u64| RecentCommit {
+        hash: hash.into(),
+        subject: format!("{hash} subject"),
+        timestamp: now - 60,
+        unpushed: true,
+        added: Some(a as usize),
+        removed: Some(r as usize),
+    };
+    let data = super::InfoWidgetData {
+        git_info: Some(GitInfo {
+            branch: "fix/info_fields".into(),
+            ahead: 3,
+            // Two commits made this session (exact +/− sums), one older
+            // unpushed commit from before the session started.
+            session_commits: vec![
+                session_commit("a1b2c3d", 120, 30),
+                session_commit("e4f5a6b", 80, 20),
+            ],
+            recent_commits: vec![session_commit("a1b2c3d", 120, 30)],
+            dirty_total: 2,
+            added_total: 15,
+            removed_total: 5,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let lines = render_sections(&data, ratatui::layout::Rect::new(0, 0, 44, 30), now);
+    let text = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("2 commits · +200 −50"),
+        "merged row must show session commit count and exact line totals: {text}"
+    );
+    assert!(
+        text.contains("1 older unpushed"),
+        "pre-session unpushed commits fold into the same row: {text}"
+    );
+    assert!(text.contains("2 dirty · +15 −5"), "dirty row stays: {text}");
+    let commits_rows = text
+        .lines()
+        .filter(|line| line.contains("commits ·") || line.contains("unpushed"))
+        .count();
+    assert_eq!(
+        commits_rows, 1,
+        "only one row carries commit counts: {text}"
+    );
+}
+
 /// Regression (PR review): an anchored Overview must not silently swallow new
 /// sections it can no longer fit.
 ///
