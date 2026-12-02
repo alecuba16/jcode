@@ -117,8 +117,7 @@ fn startup_runtime_slots_preserve_partial_and_extra_metadata() {
         startup_runtime_pending: true,
         ..Default::default()
     };
-    // The Overview's Models section no longer reserves a session-name row
-    // (the ◆ identity row lives in the session section), and the height is
+    // The ◆ identity row moved to the session section and the height is
     // width-aware now, mirroring render_model_info_overview's wrapping.
     assert_eq!(overview_models_height(&data, 30), 0);
     data.session_name = Some("otter".into());

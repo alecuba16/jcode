@@ -2218,10 +2218,8 @@ fn streaming_guard_creates_visible_macos_sleep_assertion() {
     let _home = EnvVarGuard::set("JCODE_HOME", temp.path());
 
     let reason = "Jcode streaming model response";
-    // `pmset -g assertions` lists every process's assertions on the machine,
-    // and a live jcode daemon (the very session running these tests) holds
-    // the same-named assertion while it streams. Scope both checks to this
-    // process's own pid so the test stays hermetic on a jcode-driven machine.
+    // pmset lists every process's assertions, and a live jcode daemon holds
+    // the same name while streaming. Filter to this pid to stay hermetic.
     let pid = std::process::id();
     let own_assertions = || {
         let output = std::process::Command::new("pmset")

@@ -18,9 +18,8 @@ fn model_widget_keeps_transport_row_and_retains_runtime_details() {
         .collect::<Vec<_>>()
         .join("\n")
         .to_lowercase();
-    // This fork keeps the transport row in the runtime widget (its own
-    // runtime_widget_renders_live_transport_rows regression pins it), so the
-    // connection type stays visible alongside the upstream route.
+    // The fork keeps the transport row (pinned by
+    // runtime_widget_renders_live_transport_rows), so it stays visible.
     assert!(text.contains("websocket"), "{text}");
     assert!(text.contains("via fireworks"), "{text}");
 }
