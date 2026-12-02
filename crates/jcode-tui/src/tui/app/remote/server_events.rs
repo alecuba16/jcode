@@ -493,6 +493,25 @@ fn handle_server_event_inner(
             revised_prompt,
         ),
         ServerEvent::BatchProgress { progress } => {
+            // A `batch` parent swallows its sub-calls' `ToolDone` events (the
+            // parent call emits those), so a timed-out ask_user otherwise
+            // leaves its dead chooser open, locking the input until the whole
+            // turn ends. Retire the chooser for that sub-call's request id;
+            // the server already auto-picked the answer server-side.
+            for subcall in progress.subcalls.iter().filter(|subcall| {
+                matches!(
+                    subcall.state,
+                    crate::bus::BatchSubcallState::Succeeded
+                        | crate::bus::BatchSubcallState::Failed
+                )
+            }) {
+                if subcall.tool_call.name == "ask_user" {
+                    app.retire_decision_by_request_id(&format!(
+                        "decision-{}",
+                        subcall.tool_call.id
+                    ));
+                }
+            }
             app.batch_progress = Some(progress);
             false
         }
@@ -899,6 +918,13 @@ fn handle_server_event_inner(
             app.stream_buffer.clear();
             app.streaming_tool_calls.clear();
             app.batch_progress = None;
+            // A cancel/abort ends the turn that asked the question: the
+            // server-side response channel is gone with it, so drop any
+            // blocking chooser instead of leaving a dead card that would
+            // send answers nobody consumes. Queued questions from the same
+            // dead turn go too, and the published `blocked` OSC 9 status
+            // must flip back so stopped panes stop looking blocked.
+            app.clear_decisions_and_unblock();
             app.thought_line_inserted = false;
             app.thinking_prefix_emitted = false;
             app.thinking_buffer.clear();
@@ -1062,6 +1088,11 @@ fn handle_server_event_inner(
                 app.remote_resume_activity = None;
                 app.batch_progress = None;
                 app.streaming_tool_calls.clear();
+                // A finished turn cannot still be waiting on an ask_user
+                // chooser; drop a stale one so the input box frees up. Queued
+                // questions die with the turn as well, and the published
+                // `blocked` OSC 9 status resets so the pane reads working.
+                app.clear_decisions_and_unblock();
                 app.current_message_id = None;
                 app.thought_line_inserted = false;
                 app.thinking_prefix_emitted = false;
@@ -1258,6 +1289,11 @@ fn handle_server_event_inner(
             app.is_processing = false;
             app.status = ProcessingStatus::Idle;
             app.stream_message_ended = false;
+            // A fatal turn error ends the turn that asked the question;
+            // its server-side response channel is gone, so drop the chooser.
+            // Queued questions die with the turn, and the published
+            // `blocked` OSC 9 status resets so the pane reads working.
+            app.clear_decisions_and_unblock();
             let recovered_local = recover_local_interleave_to_queue(app, "request error");
             crate::tui::mermaid::clear_streaming_preview_diagram();
             app.thought_line_inserted = false;

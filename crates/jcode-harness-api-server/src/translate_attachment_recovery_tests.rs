@@ -2,7 +2,11 @@
 
 use super::*;
 
-fn recovery_attach(state: &mut BridgeState, target: Option<&str>) -> (Value, Value) {
+// `pub(super)`: translate_tests.rs (the parent module) also drives
+// recovery_attach in its own side-panel hydration tests; the upstream v1.4.0
+// refactor that extracted this module left those parent callers in place,
+// and a module-private helper left them uncompilable.
+pub(super) fn recovery_attach(state: &mut BridgeState, target: Option<&str>) -> (Value, Value) {
     let request = match target {
         Some(target) => json!({"req":"attach_session", "id":71, "session_id":target}),
         None => json!({"req":"create_session", "id":71}),

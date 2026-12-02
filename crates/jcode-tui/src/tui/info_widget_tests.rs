@@ -6,8 +6,6 @@ use super::{
     StepStatus, SwarmInfo, TodoRow, UsageInfo, UsageProvider, WidgetKind, calculate_placements,
     calculate_widget_height, effective_prompt_tokens, occasional_status_tip,
     render_kv_cache_widget, render_memory_widget, render_model_widget, render_todo_list,
-
-    render_kv_cache_widget, render_memory_compact, render_memory_widget, render_usage_compact,
     render_usage_widget,
 };
 use crate::protocol::SwarmMemberStatus;

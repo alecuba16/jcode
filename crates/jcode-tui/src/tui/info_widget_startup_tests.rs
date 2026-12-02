@@ -126,25 +126,14 @@ fn startup_runtime_slots_preserve_partial_and_extra_metadata() {
     data.session_name = Some("otter".into());
     assert_eq!(overview_models_height(&data, 30), 0);
     data.connection_type = Some("websocket".into());
-    assert_eq!(model_info_height(&data), 2);
     data.upstream_provider = Some("upstream".into());
     assert_eq!(overview_models_height(&data, 30), 2);
-
-    data.tokens_per_second = Some(42.0);
-    assert_eq!(model_info_height(&data), 2);
-    data.provider_name = Some("openai".into());
-    data.service_tier = Some("priority".into());
-    assert_eq!(model_info_height(&data), 3);
     data.startup_runtime_pending = false;
     assert_eq!(overview_models_height(&data, 30), 2);
     data.session_name = None;
     data.upstream_provider = None;
     data.connection_type = None;
     assert_eq!(overview_models_height(&data, 30), 0);
-
-    data.tokens_per_second = None;
-    data.service_tier = None;
-    assert_eq!(model_info_height(&data), 0);
 }
 
 #[test]

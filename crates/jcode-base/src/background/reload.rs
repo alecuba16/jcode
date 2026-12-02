@@ -1,6 +1,11 @@
 use super::*;
 
+// #[path]: this file sits in background/reload/, but reload.rs is itself
+// loaded via #[path = "background/reload.rs"], so a bare `mod tests` would
+// resolve to background/tests.rs and load it a second time (it is already
+// background.rs's test module).
 #[cfg(test)]
+#[path = "reload/tests.rs"]
 mod tests;
 
 impl BackgroundTaskManager {

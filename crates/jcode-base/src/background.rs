@@ -1385,7 +1385,6 @@ impl BackgroundTaskManager {
         }
     }
 
-
     /// Best-effort synchronous snapshot of currently running tasks.
     /// This avoids async calls in render paths.
     pub fn running_snapshot(&self) -> (usize, Vec<String>, Option<RunningBackgroundProgress>) {

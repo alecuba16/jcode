@@ -2323,10 +2323,9 @@ fn test_model_picker_effort_variants_follow_each_route_vocabulary() {
 
 include!("model_picker_plain_routes.rs");
 
-/// Plain model rows (no effort suffix) must not stage a reasoning effort.
-/// Routes whose runtime cannot apply a reasoning effort (e.g. Copilot) get
-/// plain rows even for models that have an effort ladder elsewhere.
-
+// Plain model rows (no effort suffix) must not stage a reasoning effort.
+// Routes whose runtime cannot apply a reasoning effort (e.g. Copilot) get
+// plain rows even for models that have an effort ladder elsewhere.
 include!("catalog_refresh.rs");
 
 #[path = "part_01_additional_tests.rs"]

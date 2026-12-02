@@ -220,7 +220,6 @@ fn effective_selected_row(
     idx
 }
 
-
 /// Whether the command palette is active for the current composer state.
 fn command_suggestions_active(app: &dyn TuiState, suggestions: &[(String, &'static str)]) -> bool {
     let mode = composer_mode(app.input(), app.cursor_pos(), app.is_remote_mode());
