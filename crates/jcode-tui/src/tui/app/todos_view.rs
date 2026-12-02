@@ -1220,3 +1220,6 @@ mod tests {
         assert_ne!(before, after);
     }
 }
+
+#[path = "todos_view_tests.rs"]
+mod tests;

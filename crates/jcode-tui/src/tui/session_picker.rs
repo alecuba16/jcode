@@ -3,6 +3,10 @@
 //! Shows the selected conversation as a full-screen canvas with a compact
 //! session/search panel reserved on the right.
 
+#[path = "session_picker_resume_setup.rs"]
+mod resume_setup;
+use resume_setup::standalone_resume_picker;
+
 #[path = "session_picker_presence.rs"]
 mod presence;
 
@@ -2611,14 +2615,6 @@ impl SessionPicker {
 
         result
     }
-}
-
-fn standalone_resume_picker(current_dir: Option<String>) -> SessionPicker {
-    let mut picker = SessionPicker::loading();
-    picker.activate_search();
-    picker.set_current_dir(current_dir);
-    picker.apply_resume_project_scope_default();
-    picker
 }
 
 /// Run the interactive session picker

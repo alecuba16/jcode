@@ -78,6 +78,13 @@ fn copy_shortcut_and_result_are_visible() {
     )]);
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
     terminal.draw(|frame| picker.render(frame)).unwrap();
+
+    // Exercise the full footer independently of the resume canvas, whose
+    // bounded 52-cell card intentionally truncates lower-priority shortcuts.
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    terminal
+        .draw(|frame| picker.render_session_list(frame, frame.area()))
+        .unwrap();
     let text: String = terminal
         .backend()
         .buffer()
@@ -89,6 +96,11 @@ fn copy_shortcut_and_result_are_visible() {
     // fits the fitted hint line. Whole segments drop instead of clipping.
     assert!(text.contains("Enter open · Ctrl+Enter new terminal · q close"));
     assert!(!text.contains("y copy ID"));
+
+    assert!(
+        text.contains("y copy ID"),
+        "footer missing copy shortcut: {text}"
+    );
     picker
         .handle_overlay_key(KeyCode::Char('y'), KeyModifiers::empty())
         .unwrap();

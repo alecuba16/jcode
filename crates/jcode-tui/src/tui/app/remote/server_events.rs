@@ -1,3 +1,10 @@
+#[path = "server_events_reload_guard.rs"]
+mod reload_guard;
+use reload_guard::{
+    auto_reload_loop_guard_tripped_at, clear_auto_reload_loop_guard,
+    format_next_auto_reload_loop_guard,
+};
+
 use super::*;
 #[path = "server_events_event_dispatch.rs"]
 mod event_dispatch;
@@ -18,6 +25,34 @@ use crate::tui::app::{KvCacheMissReason, KvCacheMissSample};
 
 fn allow_runtime_identity_mismatch() -> bool {
     std::env::var_os("JCODE_ALLOW_SERVER_VERSION_MISMATCH").is_some()
+}
+
+const AUTO_RELOAD_LOOP_GUARD_ENV: &str = "JCODE_AUTO_RELOAD_LOOP_GUARD";
+const AUTO_RELOAD_LOOP_WINDOW_SECS: u64 = 30;
+const AUTO_RELOAD_LOOP_MAX_ATTEMPTS: u32 = 2;
+
+fn parse_auto_reload_loop_guard(raw: &str) -> Option<(u64, u32)> {
+    let (ts, count) = raw.split_once(':')?;
+    Some((ts.parse().ok()?, count.parse().ok()?))
+}
+
+pub(super) fn record_auto_reload_attempt() {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
+    let next = format_next_auto_reload_loop_guard(prev.as_deref(), now_secs);
+    crate::env::set_var(AUTO_RELOAD_LOOP_GUARD_ENV, next);
+}
+
+fn auto_reload_loop_guard_tripped() -> bool {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let raw = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
+    auto_reload_loop_guard_tripped_at(raw.as_deref(), now_secs)
 }
 
 /// Parse a jcode version string into an orderable `(major, minor, patch)`, but
@@ -458,25 +493,6 @@ fn handle_server_event_inner(
             revised_prompt,
         ),
         ServerEvent::BatchProgress { progress } => {
-            // A `batch` parent swallows its sub-calls' `ToolDone` events (the
-            // parent call emits those), so a timed-out ask_user otherwise
-            // leaves its dead chooser open, locking the input until the whole
-            // turn ends. Retire the chooser for that sub-call's request id;
-            // the server already auto-picked the answer server-side.
-            for subcall in progress.subcalls.iter().filter(|subcall| {
-                matches!(
-                    subcall.state,
-                    crate::bus::BatchSubcallState::Succeeded
-                        | crate::bus::BatchSubcallState::Failed
-                )
-            }) {
-                if subcall.tool_call.name == "ask_user" {
-                    app.retire_decision_by_request_id(&format!(
-                        "decision-{}",
-                        subcall.tool_call.id
-                    ));
-                }
-            }
             app.batch_progress = Some(progress);
             false
         }
@@ -883,13 +899,6 @@ fn handle_server_event_inner(
             app.stream_buffer.clear();
             app.streaming_tool_calls.clear();
             app.batch_progress = None;
-            // A cancel/abort ends the turn that asked the question: the
-            // server-side response channel is gone with it, so drop any
-            // blocking chooser instead of leaving a dead card that would
-            // send answers nobody consumes. Queued questions from the same
-            // dead turn go too, and the published `blocked` OSC 9 status
-            // must flip back so stopped panes stop looking blocked.
-            app.clear_decisions_and_unblock();
             app.thought_line_inserted = false;
             app.thinking_prefix_emitted = false;
             app.thinking_buffer.clear();
@@ -1044,11 +1053,6 @@ fn handle_server_event_inner(
                 app.is_processing = false;
                 app.status = ProcessingStatus::Idle;
                 app.stream_message_ended = false;
-                // A finished turn cannot still be waiting on an ask_user
-                // chooser; drop a stale one so the input box frees up. Queued
-                // questions die with the turn as well, and the published
-                // `blocked` OSC 9 status resets so the pane reads working.
-                app.clear_decisions_and_unblock();
                 // Turn completed successfully; drop the saved prompt so a later
                 // unrelated failure cannot restore stale text into the input box.
                 app.last_submitted_input = None;
@@ -1062,12 +1066,6 @@ fn handle_server_event_inner(
                 app.thought_line_inserted = false;
                 app.thinking_prefix_emitted = false;
                 app.thinking_buffer.clear();
-                // Window-average tok/s: record this turn's observed stream
-                // window before the per-turn state resets.
-                app.token_accounting.record_stream_window(
-                    app.streaming.streaming_tps_observed_output_tokens,
-                    app.streaming.streaming_tps_observed_elapsed,
-                );
                 remote.clear_pending();
                 remote.reset_call_output_tokens_seen();
                 app.note_runtime_memory_event_force("turn_completed", "remote_turn_finished");
@@ -1202,9 +1200,7 @@ fn handle_server_event_inner(
                 && app
                     .rate_limit_pending_message
                     .as_ref()
-                    .is_some_and(|pending| {
-                        pending.retry_attempts >= app.effective_auto_retry_max_attempts()
-                    });
+                    .is_some_and(|pending| pending.retry_attempts >= App::AUTO_RETRY_MAX_ATTEMPTS);
             if let Some(reset_duration) = reset_duration
                 && !rate_limit_retry_exhausted
                 && let Some(is_system) = app.rate_limit_pending_message.as_mut().map(|pending| {
@@ -1262,11 +1258,6 @@ fn handle_server_event_inner(
             app.is_processing = false;
             app.status = ProcessingStatus::Idle;
             app.stream_message_ended = false;
-            // A fatal turn error ends the turn that asked the question;
-            // its server-side response channel is gone, so drop the chooser.
-            // Queued questions die with the turn, and the published
-            // `blocked` OSC 9 status resets so the pane reads working.
-            app.clear_decisions_and_unblock();
             let recovered_local = recover_local_interleave_to_queue(app, "request error");
             crate::tui::mermaid::clear_streaming_preview_diagram();
             app.thought_line_inserted = false;
@@ -1318,7 +1309,7 @@ fn handle_server_event_inner(
                 app.pause_exhausted_auto_resume(
                     format!(
                         "Rate-limit retry limit reached after {} automatic resumes. The provider still reports a limit. Your message is back in the input box. Wait for the limit to reset, check the provider account, or switch with /model.",
-                        app.effective_auto_retry_max_attempts()
+                        App::AUTO_RETRY_MAX_ATTEMPTS
                     ),
                     "Paused: provider limit did not clear",
                 );
@@ -1370,7 +1361,7 @@ fn handle_server_event_inner(
                 app.pause_exhausted_auto_resume(
                     format!(
                         "Connection retry limit reached after {} automatic resumes. Your message is back in the input box. Check the provider endpoint or DNS, then re-send or switch with /model.",
-                        app.effective_auto_retry_max_attempts()
+                        App::AUTO_RETRY_MAX_ATTEMPTS
                     ),
                     "Paused: provider connection did not recover",
                 );
@@ -1682,8 +1673,8 @@ fn handle_server_event_inner(
                     server_version.as_deref(),
                 )
             {
-                if auto_reload_loop_guard::auto_reload_loop_guard_tripped() {
-                    auto_reload_loop_guard::clear_auto_reload_loop_guard();
+                if auto_reload_loop_guard_tripped() {
+                    clear_auto_reload_loop_guard();
                     crate::logging::warn(
                         "Auto-reload suppressed after repeated reload attempts in a short window; attaching to current server",
                     );
@@ -1759,7 +1750,7 @@ fn handle_server_event_inner(
                     return false;
                 }
             } else {
-                auto_reload_loop_guard::clear_auto_reload_loop_guard();
+                clear_auto_reload_loop_guard();
             }
 
             remote.set_session_id(session_id.clone());
@@ -2524,10 +2515,6 @@ fn handle_server_event_inner(
                     Some((name.to_string(), count))
                 })
                 .collect();
-            app.mcp_config = crate::mcp::McpConfig::load_for_dir(
-                app.session.working_dir.as_deref().map(std::path::Path::new),
-            );
-            app.command_suggestions_cache.replace(None);
             // Keep MCP readiness non-intrusive. The footer/tool indicator reads
             // `mcp_server_names` directly, so avoid a transient status notice here:
             // status notices render near the prompt and can cover text while the
@@ -3489,79 +3476,6 @@ fn handle_server_event_inner(
         }
         ServerEvent::PeerUserMessage { content } => {
             app.handle_peer_user_message(&content);
-            true
-        }
-        ServerEvent::DecisionRequest {
-            request_id,
-            question,
-            options,
-            tool_call_id: _,
-        } => {
-            if !app.is_processing {
-                // The turn that raised this question already ended on this
-                // client (cancel, timeout auto-pick, or fatal error). The
-                // event only arrives now because decision forwarding runs
-                // through its own task, which can lag the turn-end event.
-                // The server-side reply channel is gone with the turn, so
-                // showing the chooser would lock the input box on a question
-                // whose answer goes nowhere.
-                crate::logging::warn(&format!(
-                    "Ignoring stale DecisionRequest {request_id}: the turn already stopped"
-                ));
-                return true;
-            }
-            let options: Vec<(String, Option<String>)> = options
-                .into_iter()
-                .map(|opt| (opt.label, opt.detail))
-                .collect();
-            if options.is_empty() {
-                crate::logging::warn("DecisionRequest with no options; ignoring");
-                return false;
-            }
-            app.push_display_message(DisplayMessage::system(format!("❓ {}", question)));
-            let new_decision = crate::tui::app::PendingDecision {
-                request_id,
-                question,
-                options,
-                selected: 0,
-                answer_draft: String::new(),
-            };
-            if app.pending_decision.is_some() {
-                // A second ask_user while the first chooser is still open (e.g.
-                // two calls inside one batch): queue it instead of dropping the
-                // first question's reply channel. Answered in order once the
-                // visible chooser resolves.
-                app.pending_decision_queue.push_back(new_decision);
-                app.set_status_notice("Another question is queued after the current one");
-                return true;
-            }
-            // The chooser owns the keyboard from here on. Close any open
-            // inline picker (e.g. the /model preview) so its floating overlay
-            // does not sit on top of the chooser and hide keys that now
-            // belong to the question. The composer draft is untouched, so
-            // editing the input after the answer reopens the picker.
-            if app
-                .inline_interactive_state
-                .as_ref()
-                .is_some_and(|picker| picker.preview)
-            {
-                app.inline_interactive_state = None;
-            }
-            // Scroll overlays (/help, changelog, model status, commit log,
-            // image preview) render instead of the chooser, so a hidden
-            // question would silently swallow Enter and auto-answer while
-            // the user believes they are reading the overlay. Close them so
-            // the question is visible before the chooser takes the keys.
-            app.panel_image_preview = None;
-            app.commit_log_overlay = None;
-            app.changelog_scroll = None;
-            app.help_scroll = None;
-            app.model_status_scroll = None;
-            app.pending_decision = Some(new_decision);
-            // The turn now blocks on the human: publish `blocked` over OSC 9
-            // so herdr/herdr-webui surface the pane as needing attention.
-            crate::tui::app::decision_osc9::emit_decision_osc9(true);
-            app.set_status_notice("Decision needed: pick a number, or type your own answer");
             true
         }
         _ => false,

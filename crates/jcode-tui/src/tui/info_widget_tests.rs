@@ -6,11 +6,16 @@ use super::{
     StepStatus, SwarmInfo, TodoRow, UsageInfo, UsageProvider, WidgetKind, calculate_placements,
     calculate_widget_height, effective_prompt_tokens, occasional_status_tip,
     render_kv_cache_widget, render_memory_widget, render_model_widget, render_todo_list,
+
+    render_kv_cache_widget, render_memory_compact, render_memory_widget, render_usage_compact,
     render_usage_widget,
 };
 use crate::protocol::SwarmMemberStatus;
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};
+
+#[path = "info_widget_runtime_tests.rs"]
+mod runtime_tests;
 
 fn lines_text_concat(lines: &[ratatui::text::Line<'_>]) -> String {
     lines
@@ -673,14 +678,19 @@ fn overview_requires_multiple_sections() {
     // for a lone section; `session_name` renders a runtime row only.
     let identity_only = InfoWidgetData {
         model: Some("gpt-test".to_string()),
+        session_name: Some("sauropod".to_string()),
+        connection_type: Some("websocket".to_string()),
         queue_mode: Some(true),
         ..Default::default()
     };
     assert!(identity_only.has_data_for(WidgetKind::Overview));
 
+    assert!(!identity_only.has_data_for(WidgetKind::Overview));
+    assert!(!identity_only.has_data_for(WidgetKind::ModelInfo));
+
     // A lone section still does not place the overview.
     let one_section = InfoWidgetData {
-        session_name: Some("sauropod".to_string()),
+        tokens_per_second: Some(42.0),
         ..Default::default()
     };
     assert!(!one_section.has_data_for(WidgetKind::Overview));

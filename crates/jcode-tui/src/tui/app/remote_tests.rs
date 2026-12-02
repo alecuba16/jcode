@@ -1601,3 +1601,6 @@ fn batch_progress_keeps_the_chooser_for_a_running_ask_user_subcall() {
 }
 #[path = "remote_tests/file_chips.rs"]
 mod file_chips;
+
+#[path = "remote_submission_routing_tests.rs"]
+mod submission_routing;

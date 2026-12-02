@@ -77,13 +77,9 @@ A blocked command must not silently execute against the laptop.
 | `/ssh` | Blocked | Nested SSH connection setup is not supported. |
 | `/remote` | Runtime | Manage the VM gateway status, pairing and config. Changes may require coordinated server restart, never automatic laptop restart. |
 | `/git` | Wire | `/git` and `/git status` run fixed `git status --short --branch` through daemon input-shell, using daemon CWD. Other arguments are rejected. |
-| `/overview` | UI | Toggle the client's consolidated Overview panel against separate margin widgets. The saved layout belongs to the displaying terminal, never to VM session storage. |
 | `/colors`, `/color`, `/alignment`, `/latex`, `/thinking-display`, `/thinking`, `/reasoning`, `/compact-notifications`, `/show-agentgrep-output`, `/tool-call-details` | UI | Client presentation preferences intentionally belong to the displaying terminal. Saved settings affect the laptop UI, never VM session storage. |
 | `/hotkeys`, `/keys`, `/keybindings` | UI | Inspect the displaying terminal's keys and personal hotkey usage, not VM keyboard state. |
-| `/settings` | UI | Show client risk-gate state, saved default and `JCODE_RISK_GATE_ENABLED` override. `/settings risk-gate on|off` writes the saved default in laptop config; the gate only controls this terminal's local pre-send confirmation, never VM session policy. |
 | `/terminal-setup` | UI | Configure the terminal displaying the client. This intentionally changes client terminal settings, not VM settings. |
-| `/mcp` | UI | Show local MCP server status and per-server tool toggles. Reads and writes laptop MCP config for this client; it never enumerates or restarts VM-side services. |
-| `/theme` | Blocked | Theme changes are unavailable in SSH mode. Neither laptop config nor VM storage is changed. |
 | `/commit`, `/merge`, `/commit-push`, `/commit-and-push` | Prompt | Agent executes git operations on the VM. These are not client-side git invocations. |
 | `/fast-release`, `/fast-macos-release`, `/merge-remote-release`, `/remote-release`, `/cut-release`, `/commit-push-release` | Prompt | Release instructions run through the VM agent. Host tools, credentials and platform builds must exist there. |
 | `/triage` | Prompt | Remote agent triage instruction. Requires the VM's GitHub access. |
@@ -102,12 +98,11 @@ A blocked command must not silently execute against the laptop.
 | `/fix` | Runtime | Recover the attached daemon session using host conversation state. |
 | `/voice`, `/dictate`, `/dictation` | Client input | Capture the displaying client microphone using its configured transcription service/command, then submit text through the remote input path. Requires client microphone setup. |
 | `/memory`, `/swarm` | Wire | Session feature toggles go to the daemon. |
-| `/memory_optimize` | Blocked | Store maintenance reads the laptop memory store; SSH clients must run it on the host. |
 | `/test` | Prompt | Verification instruction is staged for the remote tick loop, not a laptop test process. |
 | `/initiatives`, `/goals` | Runtime | Explicit retired-feature notice, preserving old records. Does not resurrect obsolete tracking. |
 | `/overnight` | Runtime | Daemon-owned coordinator, status, log, review and cancellation scoped to the attached session. |
 | `/context`, `/skills`, `/info` | Runtime | Server-owned context, skills and session data. Remote skill invocation also remains available. |
-| `/id` | UI | Show and copy the server, client, and session ID info for this connection. Displayed values stay client-side. |
+| `/id` | Client UI | Show and copy the attached session ID plus cached server/client identity and version metadata. Uses the displaying client's clipboard, with no host filesystem access. |
 | `/version`, `/changelog` | UI | Client build/changelog information. Version display labels cached server version separately. |
 | `/reset`, `/usage` | Runtime | Fetch host provider usage and review host-account-pinned quota resets. Reset consumption requires an explicit reviewed confirmation and never uses laptop credentials. |
 | `/subscribe`, `/hosted` | UI | Hosted-model information only. Login continues through the dedicated remote login bridge. |
