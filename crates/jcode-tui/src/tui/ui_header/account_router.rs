@@ -12,7 +12,9 @@ use inventory::remote_inventory_lines;
 use crate::auth::account_pool::{AccountPool, OAuthLogin, account_key};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+#[cfg(not(test))]
+use std::time::Duration;
+use std::time::Instant;
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -59,38 +61,68 @@ impl InventoryCache {
     }
 }
 
+static INVENTORY_CACHE: OnceLock<Mutex<InventoryCache>> = OnceLock::new();
+
 fn cached_inventory() -> Arc<Inventory> {
-    static CACHE: OnceLock<Mutex<InventoryCache>> = OnceLock::new();
+    #[cfg(not(test))]
     static EMPTY: OnceLock<Arc<Inventory>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let Ok(mut state) = cache.try_lock() else {
-        return Arc::clone(EMPTY.get_or_init(Default::default));
-    };
-    let inventory = state.snapshot();
-    if !state.refreshing
-        && state
-            .updated
-            .is_none_or(|when| when.elapsed() >= Duration::from_secs(2))
+    let cache = INVENTORY_CACHE.get_or_init(Default::default);
+    #[cfg(test)]
     {
-        state.refreshing = true;
-        // Never read auth files, migrate credentials, or probe on the render thread.
-        let spawned = std::thread::Builder::new()
-            .name("header-account-inventory".into())
-            .spawn(move || {
-                let inventory = load_inventory();
-                if let Ok(mut state) = cache.lock() {
-                    if state.replace_inventory(inventory) {
-                        GENERATION.fetch_add(1, Ordering::Release);
-                    }
-                    state.updated = Some(Instant::now());
-                    state.refreshing = false;
-                }
-            });
-        if spawned.is_err() {
-            state.refreshing = false;
+        // Tests must not race a background refresh thread: a refresh spawned by
+        // one test can land its result in this process-global cache after another
+        // test has already read a different inventory, flipping the account row
+        // between two builds inside a single test body (the header
+        // combined-vs-individual flake). Loading synchronously under the cache
+        // mutex keeps every test build deterministic while preserving the
+        // production spawn path for real runs. The fresh snapshot is returned
+        // so a single build reflects what it just loaded, not a stale one.
+        // Blocking (not try_lock) matters: when the holder is another test's
+        // build reading saved accounts, an empty default would make the two
+        // builds of combined_header_sections_match_individual_builders compare
+        // a saved-account row against the empty-account fallback.
+        let mut state = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let inventory = load_inventory();
+        if state.replace_inventory(inventory) {
+            GENERATION.fetch_add(1, Ordering::Release);
         }
+        state.updated = Some(Instant::now());
+        state.refreshing = false;
+        state.snapshot()
     }
-    inventory
+    #[cfg(not(test))]
+    {
+        let Ok(mut state) = cache.try_lock() else {
+            return Arc::clone(EMPTY.get_or_init(Default::default));
+        };
+        let inventory = state.snapshot();
+        if !state.refreshing
+            && state
+                .updated
+                .is_none_or(|when| when.elapsed() >= Duration::from_secs(2))
+        {
+            state.refreshing = true;
+            // Never read auth files, migrate credentials, or probe on the render thread.
+            let spawned = std::thread::Builder::new()
+                .name("header-account-inventory".into())
+                .spawn(move || {
+                    let inventory = load_inventory();
+                    if let Ok(mut state) = cache.lock() {
+                        if state.replace_inventory(inventory) {
+                            GENERATION.fetch_add(1, Ordering::Release);
+                        }
+                        state.updated = Some(Instant::now());
+                        state.refreshing = false;
+                    }
+                });
+            if spawned.is_err() {
+                state.refreshing = false;
+            }
+        }
+        inventory
+    }
 }
 
 fn masked_identity(email: Option<&str>) -> String {

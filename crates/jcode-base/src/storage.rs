@@ -96,5 +96,48 @@ pub fn lock_test_env() -> TestEnvGuard {
     }
 }
 
+/// Installs the shared per-process test home under `JCODE_HOME` when no test
+/// has scoped its own. Re-checks inside the install lock so a concurrently
+/// locked test that scoped a home can never be overwritten.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ensure_shared_test_jcode_home_if_unset() {
+    install_shared_test_home_if_unset();
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn install_shared_test_home_if_unset() {
+    static INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    if std::env::var_os("JCODE_HOME").is_some() {
+        return;
+    }
+    let _install = INSTALL_LOCK
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if std::env::var_os("JCODE_HOME").is_none() {
+        crate::env::set_var("JCODE_HOME", shared_test_jcode_home());
+    }
+}
+
+/// The shared per-process test home that [`ensure_shared_test_jcode_home_if_unset`]
+/// installs when no test has scoped its own `JCODE_HOME`. Callers use it to tell
+/// the shared home apart from a concurrently running test's scoped home before
+/// touching files under it (e.g. wiping ambient state between apps).
+#[cfg(any(test, feature = "test-support"))]
+pub fn shared_test_jcode_home() -> &'static std::path::Path {
+    static TEST_HOME: OnceLock<std::path::PathBuf> = OnceLock::new();
+    TEST_HOME.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("jcode-test-home-{}", std::process::id()));
+        if let Err(err) = std::fs::create_dir_all(&path) {
+            crate::logging::debug(&format!(
+                "failed to create shared test home {}: {}",
+                path.display(),
+                err
+            ));
+        }
+        path
+    })
+}
+
 #[cfg(test)]
 mod tests;
