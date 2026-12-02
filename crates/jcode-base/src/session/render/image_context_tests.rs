@@ -4,6 +4,7 @@ use super::*;
 mod final_text_tests;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+#[cfg(target_os = "linux")]
 use std::hint::black_box;
 
 // Counting is per-thread and disabled during CPU measurements and other tests.
@@ -188,6 +189,7 @@ fn thread_cpu_ns() -> u64 {
     );
     t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
+#[cfg(target_os = "linux")]
 fn allocations(f: fn(&Session) -> Output, s: &Session) -> (usize, usize) {
     CALLS.with(|n| n.set(0));
     BYTES.with(|n| n.set(0));

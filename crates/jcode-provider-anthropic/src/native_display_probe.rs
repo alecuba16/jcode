@@ -3,6 +3,7 @@ use super::native_display_legacy::*;
 use super::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+#[cfg(target_os = "linux")]
 use std::hint::black_box;
 
 thread_local! {
@@ -36,6 +37,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 /// Counts allocation/reallocation requests and requested bytes, not RSS or live memory.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn measure_allocations<T>(f: impl FnOnce() -> T) -> (T, (u64, u64)) {
     struct Reset;
     impl Drop for Reset {

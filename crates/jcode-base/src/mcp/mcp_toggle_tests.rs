@@ -25,7 +25,6 @@ fn server_cfg(name: &str, enabled: bool) -> (String, crate::mcp::protocol::McpSe
 fn config_with(servers: Vec<(String, crate::mcp::protocol::McpServerConfig)>) -> McpConfig {
     McpConfig {
         servers: servers.into_iter().collect(),
-        ..McpConfig::default()
     }
 }
 

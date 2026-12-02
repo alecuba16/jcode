@@ -3764,7 +3764,7 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
         "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>"
             .to_string(),
     ));
-    return true;
+    true
 }
 
 /// Handle the risk-gate arm of `/settings`. Returns false when `rest` is not

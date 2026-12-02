@@ -211,6 +211,10 @@ fn is_live_jcode_client(pid: u32) -> bool {
     }
 }
 
+fn last_focused_session_path() -> Result<std::path::PathBuf> {
+    Ok(crate::storage::jcode_dir()?.join("last_focused_client_session"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::clients_showing_session_in;
@@ -267,8 +271,4 @@ mod tests {
             crate::env::remove_var("JCODE_HOME");
         }
     }
-}
-
-fn last_focused_session_path() -> Result<std::path::PathBuf> {
-    Ok(crate::storage::jcode_dir()?.join("last_focused_client_session"))
 }

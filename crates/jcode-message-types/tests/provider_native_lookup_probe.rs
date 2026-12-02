@@ -1,6 +1,8 @@
 //! Standalone allocator isolates this probe from the library test allocator.
 use jcode_message_types::provider_native::{ProviderNativeItems, provider_native_display};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(target_os = "linux")]
+use serde_json::json;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 thread_local! { static ALLOCS: Cell<Option<(usize, usize)>> = const { Cell::new(None) }; }
@@ -29,21 +31,25 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 #[derive(Default)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Recorded {
     native: ProviderNativeItems,
     items: Vec<(usize, String, Value)>,
 }
 impl Recorded {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn push(&mut self, offset: usize, provider: String, item: Value) {
         self.items.push((offset, provider.clone(), item.clone()));
         self.native.push(offset, provider, item);
     }
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn call_input(&self, id: &str) -> Value {
         self.native.call_input(id)
     }
 }
 // Frozen original lookup expression from 3de375bd4:323-329.
 #[inline(never)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn original(items: &Recorded, id: &str) -> Value {
     items
         .items

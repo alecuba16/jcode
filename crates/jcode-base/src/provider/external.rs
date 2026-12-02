@@ -57,10 +57,12 @@ pub enum OpenRouterRuntimeSpec {
     /// Direct OpenAI-compatible profile endpoint (DeepSeek, NVIDIA NIM, ...).
     CompatibleProfile(crate::provider_catalog::OpenAiCompatibleProfile),
     /// User-defined named OpenAI-compatible provider from config
-    /// (`[providers.<name>]` in config.toml).
+    /// (`[providers.<name>]` in config.toml). Boxed: `NamedProviderConfig` is
+    /// large enough that an unboxed variant triples the enum size for every
+    /// spec copy (clippy::large_enum_variant).
     NamedProfile {
         name: String,
-        config: crate::config::NamedProviderConfig,
+        config: Box<crate::config::NamedProviderConfig>,
     },
 }
 

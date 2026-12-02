@@ -580,14 +580,13 @@ mod tests {
             ],
         });
         let cancel = AtomicBool::new(false);
+        type ScanFn = dyn Fn(&Segments, &str, &AtomicBool, bool) -> Option<Option<Hit>>;
         let never = |_: &Segments, _: &str, _: &AtomicBool, _: bool| -> Option<Option<Hit>> {
             panic!("extension must reuse its prefix's segments")
         };
-        let resolve_one =
-            |token: &str,
-             scan: &dyn Fn(&Segments, &str, &AtomicBool, bool) -> Option<Option<Hit>>| {
-                resolve(&cache, &text, &tokens(&[token]), &cancel, false, scan).unwrap()[0]
-            };
+        let resolve_one = |token: &str, scan: &ScanFn| {
+            resolve(&cache, &text, &tokens(&[token]), &cancel, false, scan).unwrap()[0]
+        };
         let user = Some(Hit {
             score: 0,
             source: Source::User,

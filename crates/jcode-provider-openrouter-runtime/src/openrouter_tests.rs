@@ -4131,14 +4131,14 @@ fn find_header_end(raw: &[u8]) -> Option<usize> {
 fn content_length_of(headers: &[u8]) -> usize {
     let headers = String::from_utf8_lossy(headers);
     for line in headers.split("\r\n") {
-        if let Some(value) = line
+        if let Ok(len) = line
             .to_ascii_lowercase()
             .strip_prefix("content-length:")
             .map(str::trim)
+            .unwrap_or("")
+            .parse::<usize>()
         {
-            if let Ok(len) = value.parse::<usize>() {
-                return len;
-            }
+            return len;
         }
     }
     0

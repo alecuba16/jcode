@@ -3,7 +3,9 @@
 use super::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+#[cfg(target_os = "linux")]
 use std::hint::black_box;
+#[cfg(target_os = "linux")]
 use std::time::Instant;
 
 struct CountingAllocator;
@@ -34,6 +36,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn optimized(text: &str) -> Vec<String> {
     tokenize_prelowercased_session_search_text(&text.to_lowercase())
 }
