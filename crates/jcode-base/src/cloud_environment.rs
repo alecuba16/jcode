@@ -380,7 +380,9 @@ fn lock_private(base: &Path, relative: &Path) -> Result<std::fs::File> {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
+
         ensure!(file.metadata()?.is_file(), "invalid private lock");
+
         while let Err(error) = jcode_sys::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
             ensure!(
                 matches!(
