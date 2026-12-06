@@ -1,7 +1,7 @@
 {
+  "threshold_loc": 1200,
   "version": 1,
   "total": 94746,
-  "threshold_loc": 1200,
   "tracked_files": {
     "crates/jcode-app-core/src/agent_tests.rs": 3158,
     "crates/jcode-app-core/src/server/client_lifecycle_tests.rs": 1527,
@@ -9,7 +9,7 @@
     "crates/jcode-app-core/src/server/provider_control_tests.rs": 1310,
     "crates/jcode-app-core/src/tool/browser_fast_tests.rs": 1287,
     "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1325,
-    "crates/jcode-app-core/src/tool/tests.rs": 1935,
+    "crates/jcode-app-core/src/tool/tests.rs": 1941,
     "crates/jcode-base/src/auth/tests.rs": 1206,
     "crates/jcode-base/src/compaction_tests.rs": 1296,
     "crates/jcode-base/src/config_tests.rs": 1767,
