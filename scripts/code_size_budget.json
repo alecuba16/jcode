@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "threshold_loc": 1200,
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": 1260,
@@ -119,6 +120,5 @@
     "src/cli/dispatch.rs": 1459,
     "src/cli/provider_init.rs": 1987,
     "src/cli/ssh_transport.rs": 1295
-  },
-  "version": 1
+  }
 }

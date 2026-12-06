@@ -1,10 +1,4 @@
 {
-  "total": 3921,
-  "totals_by_pattern": {
-    "dot_ok": 1568,
-    "let_underscore": 1415,
-    "unwrap_or_default": 938
-  },
   "tracked_files": {
     "crates/jcode-alloc-counter/src/lib.rs": {
       "dot_ok": 0,
@@ -3282,5 +3276,11 @@
       "unwrap_or_default": 0
     }
   },
-  "version": 1
+  "totals_by_pattern": {
+    "dot_ok": 1568,
+    "let_underscore": 1415,
+    "unwrap_or_default": 938
+  },
+  "version": 1,
+  "total": 3921
 }
