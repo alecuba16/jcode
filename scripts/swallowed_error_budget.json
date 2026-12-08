@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "tracked_files": {
     "crates/jcode-alloc-counter/src/lib.rs": {
       "dot_ok": 0,
@@ -3281,6 +3282,5 @@
     "let_underscore": 1415,
     "unwrap_or_default": 938
   },
-  "version": 1,
   "total": 3921
 }
