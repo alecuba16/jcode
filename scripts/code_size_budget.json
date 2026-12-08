@@ -1,6 +1,6 @@
 {
-  "version": 1,
   "total": 224596,
+  "version": 1,
   "threshold_loc": 1200,
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": 1264,
