@@ -989,6 +989,8 @@ impl std::fmt::Debug for Request {
     }
 }
 
+pub use events::{DecisionChoice, DecisionOption};
+
 #[cfg(test)]
 mod session_env_tests {
     use super::*;
@@ -1008,5 +1010,3 @@ mod session_env_tests {
         assert!(!format!("{decoded:?}").contains("TOKEN"));
     }
 }
-
-pub use events::{DecisionChoice, DecisionOption};
