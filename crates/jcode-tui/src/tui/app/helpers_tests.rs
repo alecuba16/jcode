@@ -288,15 +288,7 @@ fn pinned_resume_test_home() -> (
     std::sync::MutexGuard<'static, ()>,
 ) {
 =======
-/// the environment pinned for the duration of the test.
-///
-/// Field order matters: tuple fields drop in field order, so the env guard
-/// must be field 0. If the lock were field 0 it would release before
-/// JCODE_HOME was restored, and whichever test acquired the lock next would
-/// run mid-restore with a foreign or missing home (that clobbered
-/// gather_ambient_info_* in parallel runs).
-fn pinned_resume_test_home() -> (EnvVarGuard, tempfile::TempDir, crate::storage::TestEnvGuard) {
->>>>>>> a479adfa (fix: isolate master test environment)
+>>>>>>> 028be9edb (Test imported resume commands with explicit parent runtimes)
     let env_lock = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
     let current = temp.path().join("builds").join("current");
@@ -328,9 +320,7 @@ fn build_resume_command_uses_imported_jcode_session_for_claude_code() {
             "--fresh-spawn".to_string(),
             "--resume".to_string(),
             crate::import::imported_claude_code_session_id("claude-session-123"),
-            // The pinned test home runs outside the serverless runtime, so
-            // spawned windows pin the parent's runtime explicitly.
-            "--no-serverless".to_string(),
+            "--no-serverless".to_string()
         ]
     );
     assert!(title.contains("Claude Code"));
@@ -359,9 +349,7 @@ fn build_resume_command_uses_imported_jcode_session_for_codex() {
             "--fresh-spawn".to_string(),
             "--resume".to_string(),
             crate::import::imported_codex_session_id("codex-session-123"),
-            // The pinned test home runs outside the serverless runtime, so
-            // spawned windows pin the parent's runtime explicitly.
-            "--no-serverless".to_string(),
+            "--serverless".to_string()
         ]
     );
     assert!(title.contains("Codex"));
