@@ -288,7 +288,9 @@ fn pinned_resume_test_home() -> (
     std::sync::MutexGuard<'static, ()>,
 ) {
 =======
->>>>>>> 028be9edb (Test imported resume commands with explicit parent runtimes)
+/// the environment pinned for the duration of the test.
+fn pinned_resume_test_home() -> (EnvVarGuard, tempfile::TempDir, crate::storage::TestEnvGuard) {
+>>>>>>> 5eb20d1c (Use TestEnvGuard return type in pinned resume test home)
     let env_lock = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
     let current = temp.path().join("builds").join("current");
