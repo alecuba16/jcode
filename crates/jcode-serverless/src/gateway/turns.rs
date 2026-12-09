@@ -203,6 +203,7 @@ impl TurnErrorSink<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_live_turn(
     stream: &mut TcpStream,
     ctx: &TenantContext,
