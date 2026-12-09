@@ -1431,6 +1431,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
+    "crates/jcode-base/src/usage/antigravity.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
+    },
     "crates/jcode-base/src/usage/api_keys.rs": {
       "dot_ok": 6,
       "let_underscore": 0,
@@ -1575,6 +1580,11 @@
       "dot_ok": 4,
       "let_underscore": 0,
       "unwrap_or_default": 1
+    },
+    "crates/jcode-harness-api-server/src/translate/text_frames.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 4
     },
     "crates/jcode-harness-api-server/src/translate_attachment_frames.rs": {
       "dot_ok": 2,
@@ -1999,10 +2009,15 @@
     "crates/jcode-serverless-tui/src/cost.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
-      "unwrap_or_default": 0
+      "unwrap_or_default": 1
     },
     "crates/jcode-serverless-tui/src/replacement.rs": {
       "dot_ok": 4,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-serverless-tui/src/session_columns.rs": {
+      "dot_ok": 2,
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
@@ -2036,10 +2051,35 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
+    "crates/jcode-serverless/src/gateway/hardware.rs": {
+      "dot_ok": 5,
+      "let_underscore": 1,
+      "unwrap_or_default": 2
+    },
+    "crates/jcode-serverless/src/gateway/inventory.rs": {
+      "dot_ok": 5,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-serverless/src/gateway/session_usage.rs": {
+      "dot_ok": 2,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-serverless/src/gateway/session_usage/stable_release.rs": {
+      "dot_ok": 4,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-serverless/src/gateway/usage.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
       "unwrap_or_default": 1
+    },
+    "crates/jcode-serverless/src/gateway/usage_snapshot.rs": {
+      "dot_ok": 4,
+      "let_underscore": 1,
+      "unwrap_or_default": 2
     },
     "crates/jcode-session-types/src/lib.rs": {
       "dot_ok": 0,
