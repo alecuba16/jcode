@@ -614,8 +614,7 @@ fn test_queued_file_activity_repaint_does_not_leave_trailing_digit_artifact() {
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
     app.pending_soft_interrupts = vec![
-        "⚠️ File activity: /home/jeremy/jcode/src/lib.rs - amber previously read this file: read lines 1-9999"
-            .to_string(),
+        "⚠️ File activity: read lines 1-9999".to_string(),
     ];
     let first = render_and_snap(&app, &mut terminal);
     assert!(
@@ -624,8 +623,7 @@ fn test_queued_file_activity_repaint_does_not_leave_trailing_digit_artifact() {
     );
 
     app.pending_soft_interrupts = vec![
-        "⚠️ File activity: /home/jeremy/jcode/src/lib.rs - amber previously read this file: read lines 1-9"
-            .to_string(),
+        "⚠️ File activity: read lines 1-9".to_string(),
     ];
     let second = render_and_snap(&app, &mut terminal);
 

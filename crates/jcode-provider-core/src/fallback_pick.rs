@@ -500,6 +500,7 @@ pub fn route_pool_key(api_method: &str) -> Option<String> {
         "claude-api" | "anthropic-api" | "anthropic-api-key" => Some("anthropic-api".into()),
         "openai-api" | "openai-api-key" => Some("openai-api".into()),
         "https" => Some("antigravity".into()),
+        "acp" => Some("antigravity".into()),
         "code-assist-oauth" => Some("gemini".into()),
         "jcode-subscription" => Some("jcode".into()),
         "grok-build" | "grok-build-acp" => Some("grok-build".into()),
