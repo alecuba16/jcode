@@ -7,14 +7,13 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 const ACP_PROTOCOL_VERSION: u64 = 1;
 
-const JSONRPC_PARSE_ERROR: i64 = -32700;
 const JSONRPC_INVALID_REQUEST: i64 = -32600;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 const JSONRPC_INVALID_PARAMS: i64 = -32602;
@@ -74,42 +73,13 @@ impl AcpProfile {
     }
 }
 
-#[derive(Debug)]
-struct JsonRpcMessage {
-    id: Option<Value>,
-    method: Option<String>,
-    params: Value,
-}
+use jsonrpc::JsonRpcMessage;
 
-impl JsonRpcMessage {
-    fn parse(line: &str) -> std::result::Result<Self, (i64, String)> {
-        let value: Value =
-            serde_json::from_str(line).map_err(|err| (JSONRPC_PARSE_ERROR, err.to_string()))?;
-        let object = value.as_object().ok_or_else(|| {
-            (
-                JSONRPC_INVALID_REQUEST,
-                "JSON-RPC message must be an object".to_string(),
-            )
-        })?;
-        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-            return Err((
-                JSONRPC_INVALID_REQUEST,
-                "JSON-RPC message must include jsonrpc=\"2.0\"".to_string(),
-            ));
-        }
-        Ok(Self {
-            id: object.get("id").cloned(),
-            method: object
-                .get("method")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            params: object.get("params").cloned().unwrap_or(Value::Null),
-        })
-    }
-}
-
+mod elicitation;
+mod jsonrpc;
 mod session;
 
+use elicitation::{PendingRequestMap, parse_elicitation_form};
 use session::{
     DaemonSession, cleanup_prompt_state, read_stdin_lines, wait_for_effort_changed,
     wait_for_model_changed,
@@ -132,6 +102,7 @@ struct ClientCapabilities {
     subagents: bool,
     compaction: bool,
     plan: bool,
+    elicitation_form: bool,
 }
 
 impl ClientCapabilities {
@@ -151,6 +122,7 @@ impl ClientCapabilities {
             plan: caps
                 .and_then(|caps| caps.get("plan"))
                 .is_some_and(|value| value.is_object()),
+            elicitation_form: parse_elicitation_form(caps),
         }
     }
 }
@@ -391,10 +363,15 @@ struct AcpRuntime {
     /// Whether the client advertised the unstable `clientCapabilities.plan`
     /// capability, switching todo snapshots to `plan_update` output.
     plan_supported: Arc<AtomicBool>,
+    /// Whether the client advertised `clientCapabilities.elicitation.form`.
+    elicitation_form: Arc<AtomicBool>,
     /// Whether a valid `initialize` request has been processed. The spec
     /// requires rejecting every other request before initialization with
     /// JSON-RPC invalid request (-32600).
     initialized: Arc<AtomicBool>,
+    /// Outbound request ids -> waiters; entries live only while expected.
+    pending_requests: PendingRequestMap,
+    next_request_id: Arc<AtomicU64>,
 }
 
 impl AcpRuntime {
@@ -417,7 +394,10 @@ impl AcpRuntime {
             notices_enabled: Arc::new(AtomicBool::new(false)),
             compaction_supported: Arc::new(AtomicBool::new(false)),
             plan_supported: Arc::new(AtomicBool::new(false)),
+            elicitation_form: Arc::new(AtomicBool::new(false)),
             initialized: Arc::new(AtomicBool::new(false)),
+            pending_requests: Arc::new(Mutex::new(HashMap::new())),
+            next_request_id: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -480,9 +460,11 @@ impl AcpRuntime {
 
     async fn handle_message(&self, message: JsonRpcMessage) -> Result<()> {
         let Some(method) = message.method.as_deref() else {
-            if let Some(id) = message.id {
+            if let Some(id) = &message.id
+                && !self.resolve_pending_response(&message).await
+            {
                 self.write_error_value(
-                    id,
+                    id.clone(),
                     JSONRPC_INVALID_REQUEST,
                     "JSON-RPC request missing method".to_string(),
                 )
@@ -502,6 +484,8 @@ impl AcpRuntime {
                     .store(capabilities.notices, Ordering::Relaxed);
                 self.plan_supported
                     .store(capabilities.plan, Ordering::SeqCst);
+                self.elicitation_form
+                    .store(capabilities.elicitation_form, Ordering::SeqCst);
                 if let Some(id) = message.id {
                     self.write_result(id, initialize_result(&message.params, self.profile))
                         .await?;
@@ -862,6 +846,7 @@ impl AcpRuntime {
             // would otherwise misattribute to itself.
             if session.prompt_running.load(Ordering::SeqCst) {
                 session.cancel_requested.store(true, Ordering::SeqCst);
+                self.cancel_pending_requests(&session.session_id).await;
                 let cancel_id = session.next_id();
                 let _ = session.send(&Request::Cancel { id: cancel_id }).await;
             }
@@ -1289,6 +1274,7 @@ impl AcpRuntime {
                 supports_user_response: false,
                 supports_server_failover: true,
                 supports_turn_identity: false,
+                supports_decisions: self.elicitation_form(),
                 crash_on_disconnect: false,
                 continue_on_disconnect: false,
                 id: subscribe_id,
@@ -1386,6 +1372,7 @@ impl AcpRuntime {
                 supports_user_response: false,
                 supports_server_failover: true,
                 supports_turn_identity: false,
+                supports_decisions: self.elicitation_form(),
                 crash_on_disconnect: false,
                 continue_on_disconnect: false,
                 id: resume_id,
@@ -1685,6 +1672,7 @@ impl AcpRuntime {
                 Ok(event) => event,
                 Err(err) => {
                     let _ = self.finish_turn(&session, true).await;
+                    self.cancel_pending_requests(&session.session_id).await;
                     cleanup_prompt_state(&session).await;
                     return Err(err);
                 }
@@ -1696,11 +1684,21 @@ impl AcpRuntime {
             outcome.observe(&event, prompt_id);
             match event {
                 ServerEvent::Ack { .. } => {}
+                ServerEvent::DecisionRequest {
+                    request_id,
+                    question,
+                    options,
+                    ..
+                } => {
+                    self.handle_decision_request(&session, request_id, question, options)
+                        .await?
+                }
                 ServerEvent::Done { id } if id == prompt_id => break,
                 ServerEvent::Interrupted
                 | ServerEvent::TurnStopped { .. }
                 | ServerEvent::ProviderGuardrail { .. } => {}
                 ServerEvent::Error { id, message, .. } if id == prompt_id => {
+                    self.cancel_pending_requests(&session.session_id).await;
                     if session.cancel_requested.load(Ordering::SeqCst) {
                         // Cancellation-induced failures still complete as cancelled.
                         // The client pre-marked its tools on session/cancel, so
@@ -1712,6 +1710,7 @@ impl AcpRuntime {
                         return Ok(());
                     }
                     self.finish_turn(&session, true).await?;
+                    self.cancel_pending_requests(&session.session_id).await;
                     cleanup_prompt_state(&session).await;
                     self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, message)
                         .await?;
@@ -1817,6 +1816,7 @@ impl AcpRuntime {
 
         let cancel_requested = session.cancel_requested.load(Ordering::SeqCst);
         let stop_reason = outcome.stop_reason(cancel_requested);
+        self.cancel_pending_requests(&session.session_id).await;
         // The client pre-marks its own tools on session/cancel; any other
         // open tool here is a daemon-side straggler needing a terminal update.
         self.finish_turn(&session, !cancel_requested).await?;
@@ -2390,6 +2390,10 @@ mod turn_envelope_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "acp/tests_elicitation.rs"]
+mod tests_elicitation;
 
 #[cfg(test)]
 #[path = "acp/tests_greptile_fixes.rs"]
