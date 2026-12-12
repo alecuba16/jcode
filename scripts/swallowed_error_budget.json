@@ -1,7 +1,7 @@
 {
-  "total": 3904,
+  "total": 3905,
   "totals_by_pattern": {
-    "dot_ok": 1600,
+    "dot_ok": 1601,
     "let_underscore": 1355,
     "unwrap_or_default": 949
   },
@@ -2872,7 +2872,7 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/session_picker/loading/pi_sessions.rs": {
-      "dot_ok": 5,
+      "dot_ok": 6,
       "let_underscore": 0,
       "unwrap_or_default": 3
     },
