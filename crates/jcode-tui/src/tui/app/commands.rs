@@ -3567,6 +3567,30 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
             ));
         }
 
+        {
+            use crate::config::risk_gate;
+            let saved = crate::config::Config::saved_risk_gate_enabled();
+            let env_override = risk_gate::env_override_raw();
+            let effective = match &env_override {
+                Some(raw) => risk_gate::env_allows_gate(raw),
+                None => saved,
+            };
+            msg.push_str(&format!(
+                "\nRisk Gate ..... {}\n",
+                if effective { "enabled" } else { "disabled" }
+            ));
+            msg.push_str(&format!(
+                "Saved default: {}\n",
+                if saved { "enabled" } else { "disabled" }
+            ));
+            if let Some(env) = &env_override {
+                msg.push_str(&format!(
+                    "Env override (JCODE_RISK_GATE_ENABLED={}): active\n",
+                    env
+                ));
+            }
+        }
+
         msg.push_str(
             "\nUse /settings decisions on|off and /settings decision-timeout <secs|0> for the chooser.",
         );
@@ -3648,8 +3672,43 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
         return true;
     }
 
+    if let Some(value) = rest.strip_prefix("risk-gate ") {
+        let enabled = match value.trim().to_lowercase().as_str() {
+            "on" | "true" | "enable" | "enabled" | "1" => true,
+            "off" | "false" | "disable" | "disabled" | "0" => false,
+            _ => {
+                app.push_display_message(DisplayMessage::error(
+                    "Usage: /settings risk-gate on|off".to_string(),
+                ));
+                return true;
+            }
+        };
+        match crate::config::Config::set_risk_gate_enabled(enabled) {
+            Ok(()) => {
+                app.push_display_message(DisplayMessage::system(format!(
+                    "\u{2713} Risk Gate ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
+                    if enabled { "enabled" } else { "disabled" }
+                )));
+                app.set_status_notice(format!("Risk Gate: {}", if enabled { "on" } else { "off" }));
+            }
+            Err(error) => {
+                app.push_display_message(DisplayMessage::error(format!(
+                    "Failed to save risk gate setting: {error}"
+                )));
+            }
+        }
+        return true;
+    }
+
+    if rest == "risk-gate" {
+        app.push_display_message(DisplayMessage::error(
+            "Usage: /settings risk-gate on|off".to_string(),
+        ));
+        return true;
+    }
+
     app.push_display_message(DisplayMessage::error(
-        "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>"
+        "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>, /settings risk-gate on|off"
             .to_string(),
     ));
     true

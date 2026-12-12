@@ -27,6 +27,8 @@ mod openers;
 mod preview;
 #[path = "inline_interactive/preview_request.rs"]
 mod preview_request;
+#[path = "inline_interactive/sidecar_hotkey.rs"]
+mod sidecar_hotkey;
 use helpers::{
     agent_model_default_summary, agent_model_target_label, agent_model_target_slug,
     catchup_candidates, catchup_queue_position, model_entry_base_name, model_entry_saved_spec,
@@ -2181,7 +2183,9 @@ impl App {
             && key_char_eq_ignore_ascii_case(code, 'm'))
             || crate::tui::keybind::shortcut_char_for_macos_option_key(code, modifiers)
                 == Some('m');
-        if is_default || is_favorite || is_memory {
+        let is_sidecar =
+            modifiers.contains(KeyModifiers::ALT) && key_char_eq_ignore_ascii_case(code, 's');
+        if is_default || is_favorite || is_memory || is_sidecar {
             self.handle_inline_interactive_key(code, modifiers)?;
             return Ok(true);
         }
@@ -3603,6 +3607,11 @@ impl App {
                 && key_char_eq_ignore_ascii_case(code, 'n') =>
             {
                 self.toggle_selected_model_favorite();
+            }
+            code if modifiers.contains(KeyModifiers::ALT)
+                && key_char_eq_ignore_ascii_case(code, 's') =>
+            {
+                self.set_selected_model_as_sidecar();
             }
             code if (modifiers.contains(KeyModifiers::ALT)
                 && key_char_eq_ignore_ascii_case(code, 'm'))
