@@ -9,8 +9,8 @@ use super::*;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
-use std::process::Stdio;
 use std::process::Command;
+use std::process::Stdio;
 
 async fn next_event(events: &mut EventStream) -> Event {
     use futures::StreamExt;

@@ -125,13 +125,14 @@ fn test_catalog_rebuild_keeps_selected_model_identity() {
             .collect();
 
         app.open_model_picker();
-        let picker = app
-            .inline_interactive_state
-            .as_ref()
-            .expect("picker should be open");
-        // Highlight the second entry explicitly.
-        let second_name = picker.entries[1].name.clone();
-        drop(picker);
+        let second_name = {
+            let picker = app
+                .inline_interactive_state
+                .as_ref()
+                .expect("picker should be open");
+            // Highlight the second entry explicitly.
+            picker.entries[1].name.clone()
+        };
         app.handle_inline_interactive_key(KeyCode::Down, KeyModifiers::empty())
             .unwrap();
         let selected_name = {

@@ -2900,8 +2900,6 @@ pub(super) fn load_codex_external_preview_by_id(session_id: &str) -> Option<Exte
 
 #[path = "loading/pi_sessions.rs"]
 mod pi_sessions;
-#[cfg(test)]
-pub(crate) use pi_sessions::PI_STUB_SCAN_LINES;
 use pi_sessions::load_external_pi_sessions;
 pub(super) fn load_pi_preview_from_path(path: &Path) -> Option<PreviewLoadResult> {
     pi_sessions::load_pi_external_preview(path)

@@ -499,14 +499,18 @@ fn merge_keeps_config_flag_precedence_over_earlier_sources() {
     // over an earlier source's explicit flag; only saved /mcp toggles
     // (global ~/.jcode/mcp.json, loaded first) are exempt. (4837151040)
     let mut merged = McpConfig::default();
-    let mut project = McpServerConfig::default();
-    project.command = "project-bin".to_string();
-    project.enabled = Some(true);
+    let project = McpServerConfig {
+        command: "project-bin".to_string(),
+        enabled: Some(true),
+        ..McpServerConfig::default()
+    };
     merged.servers.insert("shared-name".to_string(), project);
 
-    let mut higher = McpServerConfig::default();
-    higher.command = "higher-bin".to_string();
-    higher.enabled = Some(false);
+    let higher = McpServerConfig {
+        command: "higher-bin".to_string(),
+        enabled: Some(false),
+        ..McpServerConfig::default()
+    };
     let mut incoming = std::collections::HashMap::new();
     incoming.insert("shared-name".to_string(), higher);
 

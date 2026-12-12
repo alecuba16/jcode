@@ -4,7 +4,7 @@ use crate::protocol::{MemoryStateSnapshot, NotificationType, Request, ServerEven
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -809,7 +809,10 @@ impl AcpRuntime {
         // check sits inside the queue lock: a drain that has already seen an
         // empty queue cannot leave a late enqueue behind.
         if let Some(Ok(AcpSlashCommand::Poke(arg))) = parse_acp_slash_command(&text) {
-            let mut queue = session.queued_poke_commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut queue = session
+                .queued_poke_commands
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if session.prompt_running.load(Ordering::SeqCst) {
                 queue.push_back((id, arg));
                 return Ok(());
@@ -1680,7 +1683,7 @@ impl AcpRuntime {
             }
         }
 
-let prompt_id = session.next_id();
+        let prompt_id = session.next_id();
         session.cancel_requested.store(false, Ordering::SeqCst);
         *session.active_prompt_id.lock().await = Some(prompt_id);
 
@@ -1700,7 +1703,8 @@ let prompt_id = session.next_id();
             return Err(err);
         }
 
-        self.stream_turn_until_done(&session, rpc_id, prompt_id).await?;
+        self.stream_turn_until_done(&session, rpc_id, prompt_id)
+            .await?;
         let _ = Box::pin(self.drain_queued_poke_commands(&session)).await;
         Ok(())
     }
@@ -2327,9 +2331,7 @@ async fn exchange_poke_control(
     }
 }
 
-
 impl AcpRuntime {
-
     async fn wait_for_done(&self, session: &DaemonSession, request_id: u64) -> Result<()> {
         loop {
             match self.read_event_mapped(session).await? {

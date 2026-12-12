@@ -247,6 +247,7 @@ impl Columns {
             0,
         ])
     }
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         age: &str,
@@ -643,7 +644,7 @@ fn compact_tokens(n: u64) -> String {
         let whole = (n + scale / 2) / scale;
         if whole < 1000 {
             let tenths = (n * 10 + scale / 2) / scale;
-            return if tenths < 1000 && tenths % 10 != 0 {
+            return if tenths < 1000 && !tenths.is_multiple_of(10) {
                 format!("{}.{}{suffix}", tenths / 10, tenths % 10)
             } else {
                 format!("{whole}{suffix}")
@@ -763,7 +764,7 @@ fn quota_hours(seconds: u64) -> String {
         return "<0.1h".into();
     }
     let tenths = seconds / 360;
-    if tenths % 10 == 0 {
+    if tenths.is_multiple_of(10) {
         format!("{}h", tenths / 10)
     } else {
         format!("{}.{}h", tenths / 10, tenths % 10)
@@ -859,6 +860,7 @@ pub(super) fn selected_session(
     Some((t.to_owned(), s.to_owned()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_session_rows(
     snap: &GatewayStatusSnapshot,
     width: usize,
@@ -1132,7 +1134,7 @@ pub(super) fn render_session_rows(
 
 /// Executor CPU share of the host over the last window plus the session file size.
 /// Partial attribution: shared RSS and I/O waits are not assignable to a session.
-fn session_resources(snap: &GatewayStatusSnapshot, tenant: &str, session: &str) -> String {
+fn session_resources(snap: &GatewayStatusSnapshot, tenant: &str, _session: &str) -> String {
     let Some(hw) = snap.tenant_hardware.as_ref() else {
         return "-".into();
     };

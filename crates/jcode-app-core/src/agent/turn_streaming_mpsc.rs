@@ -1625,7 +1625,8 @@ impl Agent {
                 if !sdk_tool_results.is_empty() {
                     for tc in &tool_calls {
                         if let Some((content, is_error)) = sdk_tool_results.remove(&tc.id) {
-                            let content = cap_sdk_tool_content_for_history(&tc.name, content, is_error);
+                            let content =
+                                cap_sdk_tool_content_for_history(&tc.name, content, is_error);
                             self.add_message(
                                 Role::User,
                                 vec![ContentBlock::ToolResult {

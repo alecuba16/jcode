@@ -483,8 +483,10 @@ fn random_header_rotation_window_holds_and_re_picks() {
 
 #[test]
 fn effective_random_header_rotation_prefers_profile_when_set() {
-    let mut global = crate::config::ProviderConfig::default();
-    global.random_headers_rotation_requests = 2;
+    let global = crate::config::ProviderConfig {
+        random_headers_rotation_requests: 2,
+        ..crate::config::ProviderConfig::default()
+    };
     let mut profile = crate::config::NamedProviderConfig::default();
     assert_eq!(
         effective_random_headers_rotation_requests(&global, Some(&profile)),

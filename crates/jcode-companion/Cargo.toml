@@ -14,10 +14,8 @@ path = "src/lib.rs"
 [dependencies]
 jcode-env = { path = "../jcode-env" }
 jcode-base = { path = "../jcode-base", default-features = false }
-jcode-build-support = { path = "../jcode-build-support" }
 jcode-desktop-open = { path = "../jcode-desktop-open" }
 jcode-transport = { path = "../jcode-transport" }
-jcode-voice = { path = "../jcode-voice" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -25,6 +23,8 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-threa
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = "2.6"
+jcode-build-support = { path = "../jcode-build-support" }
+jcode-voice = { path = "../jcode-voice" }
 
 [target.'cfg(windows)'.dependencies]
 jcode-sys = { path = "../jcode-sys" }

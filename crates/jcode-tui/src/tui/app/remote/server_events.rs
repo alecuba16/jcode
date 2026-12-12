@@ -1220,22 +1220,6 @@ fn handle_server_event_inner(
                 remote.reset_call_output_tokens_seen();
                 return false;
             }
-            // Snapshot the failed turn's payload before the cleanup below (and
-            // the retry-budget bookkeeping) clears it, so a fallback offer
-            // armed at a terminal no-retry point can resend it after the user
-            // accepts a switch to a working route.
-            let failed_fallback_payload = app.rate_limit_pending_message.as_ref().map(|pending| {
-                app_mod::FallbackResendPayload {
-                    content: pending.content.clone(),
-                    images: pending.images.clone(),
-                    is_system: pending.is_system,
-                    auto_retry: pending.auto_retry,
-                    retry_attempts: pending.retry_attempts,
-                    system_reminder: pending.system_reminder.clone(),
-                    raw_input: app.last_submitted_input.clone(),
-                    file_chips: app.last_submitted_file_chips.clone().unwrap_or_default(),
-                }
-            });
             if !is_failover_prompt {
                 app.push_turn_notice(
                     DisplayMessage::error(App::compact_provider_failure(&message)),

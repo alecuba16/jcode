@@ -25,7 +25,6 @@ fn server_cfg(name: &str, enabled: bool) -> (String, crate::mcp::protocol::McpSe
 fn config_with(servers: Vec<(String, crate::mcp::protocol::McpServerConfig)>) -> McpConfig {
     McpConfig {
         servers: servers.into_iter().collect(),
-        ..McpConfig::default()
     }
 }
 
@@ -36,7 +35,7 @@ struct JcodeHomeGuard {
 
 impl JcodeHomeGuard {
     fn new() -> Self {
-        let prev = std::env::var_os("JCODE_HOME");
+        let prev = jcode_env::var_os("JCODE_HOME");
         let temp = tempfile::tempdir().expect("temp jcode home");
         crate::env::set_var("JCODE_HOME", temp.path());
         Self { prev, _temp: temp }

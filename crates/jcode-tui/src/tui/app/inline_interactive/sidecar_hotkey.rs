@@ -1,6 +1,5 @@
 use super::super::inline_interactive::{PickerAction, picker_is_runtime_model_picker};
 use super::{App, DisplayMessage};
-use anyhow::Result;
 
 impl App {
     pub(crate) fn set_selected_model_as_sidecar(&mut self) {

@@ -1305,9 +1305,9 @@ include!("remote_tests/swarm_delivery.rs");
 include!("remote_tests/recall_cancellation.rs");
 #[path = "remote_tests_additional_tests.rs"]
 mod additional_reload_handoff_active_when_server_flag_is_set;
-#[path = "remote_tests/file_chips.rs"]
-mod file_chips;
 #[path = "remote_tests/decision_lifecycle_tests.rs"]
 mod decision_lifecycle_tests;
+#[path = "remote_tests/file_chips.rs"]
+mod file_chips;
 #[path = "remote_submission_routing_tests.rs"]
 mod submission_routing;

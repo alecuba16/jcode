@@ -3,7 +3,6 @@
 use jcode_message_types::provider_native::{ProviderNativeItems, provider_native_display};
 #[cfg(target_os = "linux")]
 use serde_json::{Value, json};
-use serde_json::Value;
 #[global_allocator]
 static ALLOCATOR: jcode_alloc_counter::CountingAllocator = jcode_alloc_counter::CountingAllocator;
 #[cfg(target_os = "linux")]

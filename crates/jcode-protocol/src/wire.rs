@@ -1019,4 +1019,3 @@ mod session_env_tests {
         assert!(!format!("{decoded:?}").contains("TOKEN"));
     }
 }
-

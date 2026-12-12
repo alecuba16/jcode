@@ -7,12 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use super::cache::{FileMentionCache, ensure_ignored_dir_scanned};
+use super::cache::FileMentionCache;
 use super::history::{LookupResult, SearchHistory};
 use super::prompt::{MAX_FILE_SIZE, expand_tilde, read_to_string_bounded};
 use super::search::{
-    REFRESH_TTL_LARGE_THRESHOLD, SKIP_DIRS, SearchLimits, dir_to_query_match, match_entry,
-    refresh_ttl, search_in_index, show_all_files, walkdir_collect,
+    REFRESH_TTL_LARGE_THRESHOLD, SearchLimits, dir_to_query_match, match_entry, refresh_ttl,
+    search_in_index, show_all_files, walkdir_collect,
 };
 use super::types::{FileEntry, FileMatch, Frecency, MAX_FRECENCY_ENTRIES, PathIndex};
 use super::*;
@@ -33,7 +33,7 @@ impl Drop for HomeGuard {
 }
 
 fn lock_home_env(dir: Option<&Path>) -> HomeGuard {
-    let saved = std::env::var_os("HOME");
+    let saved = jcode_env::var_os("HOME");
     match dir {
         Some(p) => crate::env::set_var("HOME", p.as_os_str()),
         None => crate::env::remove_var("HOME"),

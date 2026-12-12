@@ -1578,11 +1578,11 @@ mod reconnect {
         fn new() -> Self {
             let home = AcpTestHome::new();
             let socket = crate::server::socket_path();
-            std::fs::create_dir_all(socket.parent().expect("socket parent"))
-                .expect("runtime dir");
+            std::fs::create_dir_all(socket.parent().expect("socket parent")).expect("runtime dir");
             let listener = UnixListener::bind(&socket).expect("bind fake daemon");
             let (sink, output) = tokio::io::duplex(1 << 16);
-            let mut runtime = AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
+            let mut runtime =
+                AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
             runtime.stdout = Arc::new(Mutex::new(Box::new(sink)));
             Self {
                 runtime,
@@ -1725,8 +1725,9 @@ mod reconnect {
             let Request::SetModel {
                 id,
                 model,
-                persist_default,
-            } = conn.read().await else {
+                persist_default: _,
+            } = conn.read().await
+            else {
                 panic!("expected the retried model change");
             };
             conn.write(json!({
@@ -2009,11 +2010,13 @@ async fn drain_queued_poke_commands_replays_in_fifo_order() {
         vec![vec!["off".to_string()], vec!["on".to_string()]],
         "queued poke controls must replay in arrival order"
     );
-    assert!(session
-        .queued_poke_commands
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .is_empty());
+    assert!(
+        session
+            .queued_poke_commands
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    );
     assert!(!session.prompt_running.load(Ordering::SeqCst));
 }
 
