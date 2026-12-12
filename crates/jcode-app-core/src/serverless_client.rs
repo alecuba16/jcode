@@ -433,7 +433,7 @@ impl crate::provider::Provider for ServerlessGatewayProvider {
         context.allow_account_failover = selection.allow_account_failover;
         context.reasoning_effort = selection.reasoning_effort;
         let grant = match &self.grant_lifecycle {
-            Some(lifecycle) => lifecycle.grant().await?,
+            Some(lifecycle) => lifecycle.grant_for(&selection.provider).await?,
             None => self.grant.clone(),
         };
         // Application affinity is bound by set_session_id. A provider resume token
