@@ -384,6 +384,9 @@ pub(crate) fn mask_secret_input_for_display(input: &str, cursor_pos: usize) -> (
 }
 
 pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'static str, Color)> {
+    if app.pending_decision().is_some() {
+        return None;
+    }
     if app.voice_composer_preview().is_some() {
         return None;
     }
