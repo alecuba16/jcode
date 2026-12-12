@@ -605,7 +605,7 @@ mod tests {
             pool: AccountPool {
                 members: vec!["openai:work".into()],
                 priorities: [("openai:work".into(), 1)].into_iter().collect(),
-                ..Default::default()
+                excluded: vec![],
             },
             expired: vec![("openai", "old".into())],
             antigravity: None,
@@ -732,7 +732,6 @@ mod tests {
                 ],
                 excluded: vec![],
                 priorities: [("openai-api".into(), 1)].into_iter().collect(),
-                ..Default::default()
             },
             ..Default::default()
         };
