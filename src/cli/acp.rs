@@ -2292,17 +2292,6 @@ let prompt_id = session.next_id();
     }
 }
 
-async fn wait_for_done(session: &DaemonSession, request_id: u64) -> Result<()> {
-    loop {
-        match session.read_event().await? {
-            ServerEvent::Ack { .. } => {}
-            ServerEvent::Done { id } if id == request_id => return Ok(()),
-            ServerEvent::Error { id, message, .. } if id == request_id => anyhow::bail!(message),
-            _ => {}
-        }
-    }
-}
-
 /// Sends a `poke` runtime command and waits for its matching result. Reader
 /// ownership follows the session: while a prompt is running its turn loop
 /// consumes events, so callers must not race this against an active turn.

@@ -32,6 +32,9 @@ fn model_switch_clears_only_the_switched_model_rejection() {
             startup_notices: RwLock::new(Vec::new()),
             initial_provider: Some(ActiveProvider::Claude),
             routes_memo: std::sync::Mutex::new(None),
+            cursor_acp: RwLock::new(None),
+            active_external: RwLock::new(None),
+            working_dir: RwLock::new(None),
             post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
         provider.set_active_provider(ActiveProvider::Claude);
