@@ -333,7 +333,10 @@ async fn poisoned_queue_falls_back_to_disk_and_reports_persisted_only() {
     )
     .await;
 
-    assert!(outcome, "a poisoned queue must persist to disk, not report delivered");
+    assert!(
+        outcome,
+        "a poisoned queue must persist to disk, not report delivered"
+    );
     let persisted =
         crate::soft_interrupt_store::load(&session_id).expect("load persisted interrupts");
     assert_eq!(persisted.len(), 1);

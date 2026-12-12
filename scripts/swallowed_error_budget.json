@@ -1,8 +1,8 @@
 {
-  "total": 3904,
+  "total": 3913,
   "totals_by_pattern": {
-    "dot_ok": 1600,
-    "let_underscore": 1355,
+    "dot_ok": 1608,
+    "let_underscore": 1356,
     "unwrap_or_default": 949
   },
   "tracked_files": {
@@ -2890,6 +2890,11 @@
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 2
+    },
+    "crates/jcode-tui/src/tui/terminal_events.rs": {
+      "dot_ok": 8,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/terminal_setup.rs": {
       "dot_ok": 0,
