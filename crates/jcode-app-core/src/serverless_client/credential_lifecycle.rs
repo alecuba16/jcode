@@ -8,7 +8,10 @@ use tokio::sync::Mutex;
 pub(super) struct GrantLifecycle {
     gateway_url: String,
     tenant_id: String,
-    current: Arc<Mutex<HashMap<String, CurrentGrant>>>,
+    // One lock per provider: the outer map lock only guards the lookup, so a
+    // slow network renewal for one provider never blocks grant reads for
+    // another provider.
+    current: Arc<Mutex<HashMap<String, Arc<Mutex<CurrentGrant>>>>>,
 }
 
 struct CurrentGrant {
@@ -35,11 +38,11 @@ impl GrantLifecycle {
         let mut current = HashMap::new();
         current.insert(
             provider.clone(),
-            CurrentGrant {
+            Arc::new(Mutex::new(CurrentGrant {
                 token: initial_grant,
                 expires_at,
                 retry_after: 0,
-            },
+            })),
         );
         Self {
             gateway_url,
@@ -68,35 +71,39 @@ impl GrantLifecycle {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<GrantExchange>>,
     {
-        let mut current = self.current.lock().await;
+        // Missing entries start as a placeholder grant that always renews,
+        // matching the old absent-map-entry behavior.
+        let current = {
+            let mut providers = self.current.lock().await;
+            Arc::clone(providers.entry(provider.to_string()).or_insert_with(|| {
+                Arc::new(Mutex::new(CurrentGrant {
+                    token: String::new(),
+                    expires_at: 0,
+                    retry_after: 0,
+                }))
+            }))
+        };
+        let mut current = current.lock().await;
         let now = now_unix_s();
-        if let Some(entry) = current.get(provider)
-            && entry.expires_at > now.saturating_add(60)
-        {
-            return Ok(entry.token.clone());
+        if current.expires_at > now.saturating_add(60) {
+            return Ok(current.token.clone());
         }
-        if let Some(entry) = current.get(provider)
-            && entry.retry_after > now
-        {
+        if current.retry_after > now {
             anyhow::ensure!(
-                entry.expires_at > now,
+                current.expires_at > now,
                 "Serverless grant renewal unavailable"
             );
-            return Ok(entry.token.clone());
+            return Ok(current.token.clone());
         }
         let refreshed = match renew().await {
             Ok(value) => value,
             Err(_) => {
-                let retry_after = now_unix_s().saturating_add(10);
-                if let Some(entry) = current.get_mut(provider) {
-                    entry.retry_after = retry_after;
-                    anyhow::ensure!(
-                        entry.expires_at > now_unix_s(),
-                        "Serverless grant renewal unavailable"
-                    );
-                    return Ok(entry.token.clone());
-                }
-                anyhow::bail!("Serverless grant renewal unavailable");
+                current.retry_after = now_unix_s().saturating_add(10);
+                anyhow::ensure!(
+                    current.expires_at > now_unix_s(),
+                    "Serverless grant renewal unavailable"
+                );
+                return Ok(current.token.clone());
             }
         };
         // Never silently attach an existing session to a different local login.
@@ -109,15 +116,11 @@ impl GrantLifecycle {
             expires_at > now_unix_s().saturating_add(60),
             "Renewed serverless grant expires too soon"
         );
-        current.insert(
-            provider.to_string(),
-            CurrentGrant {
-                token: refreshed.grant,
-                expires_at,
-                retry_after: 0,
-            },
-        );
-        Ok(current[provider].token.clone())
+        let token = refreshed.grant;
+        current.token = token.clone();
+        current.expires_at = expires_at;
+        current.retry_after = 0;
+        Ok(token)
     }
 }
 
@@ -254,7 +257,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            lifecycle.current.lock().await["openai"].token,
+            lifecycle.current.lock().await["openai"].lock().await.token,
             "tenant:openai:1.signature"
         );
     }
@@ -280,11 +283,14 @@ mod tests {
                 })
                 .await
                 .unwrap(),
-            lifecycle.current.lock().await["anthropic"].token
+            lifecycle.current.lock().await["anthropic"]
+                .lock()
+                .await
+                .token
         );
         // The original provider grant is untouched by the switch.
         assert_eq!(
-            lifecycle.current.lock().await["openai"].token,
+            lifecycle.current.lock().await["openai"].lock().await.token,
             "tenant:openai:1.signature"
         );
         assert!(
@@ -436,7 +442,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            lifecycle.current.lock().await["openai"].token,
+            lifecycle.current.lock().await["openai"].lock().await.token,
             "tenant:openai:1.signature"
         );
     }
