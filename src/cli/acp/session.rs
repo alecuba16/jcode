@@ -4,6 +4,8 @@ use super::{AcpProfile, EventMapper, SessionUiState};
 use crate::protocol::{Request, ServerEvent};
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::Result;
+use serde_json::Value;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -38,6 +40,9 @@ pub(super) struct DaemonSession {
     /// them would silently discard conversation content (F-3), so they wait
     /// here and replay at the next turn start.
     pub(super) deferred_history: std::sync::Mutex<Vec<ServerEvent>>,
+    /// Poke controls received while a prompt owns the reader; replayed when
+    /// the running turn finishes.
+    pub(super) queued_poke_commands: std::sync::Mutex<VecDeque<(Value, Option<String>)>>,
 }
 
 impl DaemonSession {
@@ -68,6 +73,7 @@ impl DaemonSession {
                 false,
             )),
             deferred_history: std::sync::Mutex::new(Vec::new()),
+            queued_poke_commands: std::sync::Mutex::new(VecDeque::new()),
         }
     }
 

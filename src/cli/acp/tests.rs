@@ -722,7 +722,7 @@ fn advertised_commands_cover_all_acp_daemon_model_controls() {
         .iter()
         .map(|command| command["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["model", "models", "effort"]);
+    assert_eq!(names, ["model", "models", "effort", "poke"]);
     assert_eq!(commands[0]["input"]["hint"], "model id (optional)");
     assert!(commands[1].get("input").is_none());
     assert!(
@@ -730,6 +730,13 @@ fn advertised_commands_cover_all_acp_daemon_model_controls() {
             .as_str()
             .unwrap()
             .contains("high")
+    );
+    assert_eq!(commands[3]["type"], "command");
+    assert!(
+        commands[3]["input"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("status")
     );
 }
 
@@ -757,6 +764,21 @@ fn advertised_commands_parse_to_real_dispatch_variants() {
     assert!(parse_acp_slash_command("/not-advertised").is_none());
     assert!(parse_acp_slash_command(" /model literal").is_none());
     assert!(parse_acp_slash_command("ordinary prompt").is_none());
+}
+
+#[test]
+fn poke_slash_command_parses_with_optional_argument() {
+    assert_eq!(
+        parse_acp_slash_command("/poke").unwrap().unwrap(),
+        AcpSlashCommand::Poke(None)
+    );
+    assert_eq!(
+        parse_acp_slash_command("/poke on").unwrap().unwrap(),
+        AcpSlashCommand::Poke(Some("on".to_string()))
+    );
+    assert!(parse_acp_slash_command("/pokefoo").is_none());
+    assert!(parse_acp_slash_command("poke").is_none());
+    assert!(parse_acp_slash_command(" /poke").is_none());
 }
 
 fn project_skills(names: &[&str]) -> (tempfile::TempDir, crate::skill::SkillRegistry) {
@@ -1545,24 +1567,24 @@ mod reconnect {
         runtime: AcpRuntime,
         listener: UnixListener,
         output: BufReader<tokio::io::DuplexStream>,
-        _dir: tempfile::TempDir,
+        _home: AcpTestHome,
     }
 
     impl Harness {
         fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let socket = dir.path().join("daemon.sock");
-            let listener = UnixListener::bind(&socket).unwrap();
+            let home = AcpTestHome::new();
+            let socket = crate::server::socket_path();
+            std::fs::create_dir_all(socket.parent().expect("socket parent"))
+                .expect("runtime dir");
+            let listener = UnixListener::bind(&socket).expect("bind fake daemon");
             let (sink, output) = tokio::io::duplex(1 << 16);
-            let mut runtime =
-                AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
-            runtime.socket_override = Some(socket);
+            let mut runtime = AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
             runtime.stdout = Arc::new(Mutex::new(Box::new(sink)));
             Self {
                 runtime,
                 listener,
                 output: BufReader::new(output),
-                _dir: dir,
+                _home: home,
             }
         }
 
@@ -1739,7 +1761,7 @@ mod reconnect {
         let (session, first) = harness.session().await;
         drop(first);
         // The daemon never comes back.
-        std::fs::remove_file(harness.runtime.socket_override.as_ref().unwrap()).unwrap();
+        std::fs::remove_file(crate::server::socket_path()).unwrap();
 
         let message = JsonRpcMessage {
             id: Some(json!(4)),
@@ -1762,41 +1784,6 @@ mod reconnect {
     }
 
     #[tokio::test]
-    async fn cancel_during_reattach_is_not_lost() {
-        let mut harness = Harness::new();
-        let (session, first) = harness.session().await;
-        drop(first);
-
-        let daemon = async {
-            let mut conn = FakeConn::accept(&harness.listener).await;
-            let Request::Subscribe { id, .. } = conn.read().await else {
-                panic!("expected a reattach subscription");
-            };
-            // Cancel while the reattach waits on the daemon. The dead socket
-            // cannot deliver it, so the retried prompt must honor it instead.
-            harness
-                .runtime
-                .handle_session_cancel(JsonRpcMessage {
-                    id: None,
-                    method: Some("session/cancel".into()),
-                    params: json!({"sessionId": SESSION}),
-                })
-                .await
-                .unwrap();
-            conn.write(json!({
-                "type": "history", "id": id, "session_id": SESSION,
-                "messages": [], "provider_model": "reattached-model",
-            }))
-            .await;
-            conn.write(json!({"type": "done", "id": id})).await;
-            conn
-        };
-        let (result, mut conn) =
-            timed(async { tokio::join!(harness.prompt(&session), daemon) }).await;
-        result.expect("cancellation during reattach should complete normally");
-        harness.expect_reattach_update().await;
-        let response = timed(harness.next_output()).await;
-        assert_eq!(response["result"]["stopReason"], "cancelled");
     async fn cancel_during_reattach_is_not_lost() {
         let mut harness = Harness::new();
         let (session, first) = harness.session().await;
@@ -1889,6 +1876,185 @@ mod reconnect {
         );
         harness.expect_reattach_update().await;
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn exchange_poke_control_returns_matching_result() {
+    let (client, peer) = tokio::net::UnixStream::pair().unwrap();
+    let (reader, writer) = client.into_split();
+    let session = DaemonSession::new("session".into(), reader, writer, 1);
+    let (peer_reader, mut peer_writer) = peer.into_split();
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(peer_reader);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let event = ServerEvent::RuntimeCommandResult {
+            id: 1,
+            command: "poke".into(),
+            data: json!({"started": false}),
+            message: "poke is off".into(),
+        };
+        let mut json = serde_json::to_string(&event).unwrap();
+        json.push('\n');
+        peer_writer.write_all(json.as_bytes()).await.unwrap();
+    });
+    let (id, data, message) = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        exchange_poke_control(&session, Some("off".into())),
+    )
+    .await
+    .expect("result must arrive")
+    .unwrap();
+    assert_eq!(id, 1);
+    assert_eq!(data, json!({"started": false}));
+    assert_eq!(message, "poke is off");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn exchange_poke_control_bails_on_error() {
+    let (client, peer) = tokio::net::UnixStream::pair().unwrap();
+    let (reader, writer) = client.into_split();
+    let session = DaemonSession::new("session".into(), reader, writer, 1);
+    let (peer_reader, mut peer_writer) = peer.into_split();
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(peer_reader);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let event = ServerEvent::Error {
+            id: 1,
+            message: "loop not running".into(),
+            retry_after_secs: None,
+        };
+        let mut json = serde_json::to_string(&event).unwrap();
+        json.push('\n');
+        peer_writer.write_all(json.as_bytes()).await.unwrap();
+    });
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        exchange_poke_control(&session, Some("status".into())),
+    )
+    .await
+    .expect("error must arrive");
+    assert!(result.is_err());
+    assert!(format!("{:#}", result.unwrap_err()).contains("loop not running"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn drain_queued_poke_commands_replays_in_fifo_order() {
+    let (client, peer) = tokio::net::UnixStream::pair().unwrap();
+    let (reader, writer) = client.into_split();
+    let session = Arc::new(DaemonSession::new("session".into(), reader, writer, 1));
+    let (peer_reader, mut peer_writer) = peer.into_split();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    let seen_writer = Arc::clone(&seen);
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(peer_reader);
+        for id in [1u64, 2u64] {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let request: Request = serde_json::from_str(&line).unwrap();
+            let Request::RuntimeCommand { args, .. } = request else {
+                panic!("expected poke runtime command");
+            };
+            seen_writer.lock().unwrap().push(args);
+            let event = ServerEvent::RuntimeCommandResult {
+                id,
+                command: "poke".into(),
+                data: json!({"started": false}),
+                message: "ok".into(),
+            };
+            let mut json = serde_json::to_string(&event).unwrap();
+            json.push('\n');
+            peer_writer.write_all(json.as_bytes()).await.unwrap();
+        }
+    });
+
+    let runtime = AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
+    session
+        .queued_poke_commands
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push_back((json!(1), Some("off".into())));
+    session
+        .queued_poke_commands
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push_back((json!(2), Some("on".into())));
+    // Simulate the turn's cleanup releasing ownership before the drain.
+    session.prompt_running.store(false, Ordering::SeqCst);
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        Box::pin(runtime.drain_queued_poke_commands(&session)).await
+    })
+    .await
+    .expect("drain must finish")
+    .unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        *seen,
+        vec![vec!["off".to_string()], vec!["on".to_string()]],
+        "queued poke controls must replay in arrival order"
+    );
+    assert!(session
+        .queued_poke_commands
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty());
+    assert!(!session.prompt_running.load(Ordering::SeqCst));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn drain_queued_poke_commands_does_not_steal_ownership() {
+    let (client, _peer) = tokio::net::UnixStream::pair().unwrap();
+    let (reader, writer) = client.into_split();
+    let session = Arc::new(DaemonSession::new("session".into(), reader, writer, 1));
+    let runtime = AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
+
+    session.prompt_running.store(true, Ordering::SeqCst);
+    session
+        .queued_poke_commands
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push_back((json!(7), Some("status".into())));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        Box::pin(runtime.drain_queued_poke_commands(&session)).await
+    })
+    .await
+    .expect("drain must finish")
+    .unwrap();
+
+    let queue = session
+        .queued_poke_commands
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(queue.front(), Some(&(json!(7), Some("status".into()))));
+    assert!(session.prompt_running.load(Ordering::SeqCst));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn drain_queued_poke_commands_leaves_foreign_claims_alone() {
+    let (client, _peer) = tokio::net::UnixStream::pair().unwrap();
+    let (reader, writer) = client.into_split();
+    let session = Arc::new(DaemonSession::new("session".into(), reader, writer, 1));
+    let runtime = AcpRuntime::new(AcpProfile::Standard, ProviderChoice::Claude, None, None);
+
+    // A foreign prompt claimed the reader after this turn released it.
+    session.prompt_running.store(true, Ordering::SeqCst);
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        Box::pin(runtime.drain_queued_poke_commands(&session)).await
+    })
+    .await
+    .expect("drain must finish")
+    .unwrap();
+    // The drain saw an empty queue; it must not release the other prompt's claim.
+    assert!(session.prompt_running.load(Ordering::SeqCst));
 }
 
 #[test]

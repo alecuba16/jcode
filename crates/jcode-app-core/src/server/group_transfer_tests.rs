@@ -623,7 +623,6 @@ async fn scoped_admission_allows_unrelated_turn_but_rejects_any_selected_swarm_c
         )
         .unwrap()
         .await
-        .unwrap()
         .unwrap();
     for command in [inspect, prepare.as_str()] {
         let error = handle_with_gate(command, &sessions, &state, &gate)

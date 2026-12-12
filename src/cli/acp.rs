@@ -4,7 +4,7 @@ use crate::protocol::{MemoryStateSnapshot, NotificationType, Request, ServerEven
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -781,6 +781,18 @@ impl AcpRuntime {
             return Ok(());
         };
 
+        // While a turn owns the reader, poke controls cannot be exchanged
+        // concurrently; queue them for replay when the turn finishes. The
+        // check sits inside the queue lock: a drain that has already seen an
+        // empty queue cannot leave a late enqueue behind.
+        if let Some(Ok(AcpSlashCommand::Poke(arg))) = parse_acp_slash_command(&text) {
+            let mut queue = session.queued_poke_commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if session.prompt_running.load(Ordering::SeqCst) {
+                queue.push_back((id, arg));
+                return Ok(());
+            }
+        }
+
         if session
             .prompt_running
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -1107,6 +1119,7 @@ impl AcpRuntime {
                     .send(&Request::SetModel {
                         id: request_id,
                         model: value.clone(),
+                        persist_default: true,
                     })
                     .await?;
                 wait_for_model_changed(&session, request_id).await
@@ -1549,6 +1562,9 @@ impl AcpRuntime {
         explicit_skill: Option<String>,
     ) -> Result<()> {
         if let Some(command) = parse_acp_slash_command(&text) {
+            if let Ok(AcpSlashCommand::Poke(arg)) = &command {
+                return self.run_poke_command(rpc_id, session, arg.clone()).await;
+            }
             let response = match command {
                 Ok(command) => self.run_session_command(&session, command).await,
                 Err(err) => Err(err),
@@ -1565,6 +1581,7 @@ impl AcpRuntime {
             .await?;
             self.write_result(rpc_id, prompt_response("end_turn", &TurnUsage::default()))
                 .await?;
+            let _ = self.drain_queued_poke_commands(&session).await;
             return Ok(());
         }
 
@@ -1632,7 +1649,7 @@ impl AcpRuntime {
             }
         }
 
-        let prompt_id = session.next_id();
+let prompt_id = session.next_id();
         session.cancel_requested.store(false, Ordering::SeqCst);
         *session.active_prompt_id.lock().await = Some(prompt_id);
 
@@ -1652,14 +1669,29 @@ impl AcpRuntime {
             return Err(err);
         }
 
+        self.stream_turn_until_done(&session, rpc_id, prompt_id).await?;
+        let _ = Box::pin(self.drain_queued_poke_commands(&session)).await;
+        Ok(())
+    }
+
+    /// Streams the daemon turn `prompt_id` to the ACP client until it ends,
+    /// writing the terminal result for `rpc_id`. Only the turn loop lives
+    /// here; callers keep ownership of `prompt_running` and release it via
+    /// `cleanup_prompt_state`.
+    async fn stream_turn_until_done(
+        &self,
+        session: &DaemonSession,
+        rpc_id: Value,
+        prompt_id: u64,
+    ) -> Result<()> {
         let mut outcome = TurnOutcome::default();
         let mut turn_usage = TurnUsage::default();
         loop {
             let event = match session.read_event().await {
                 Ok(event) => event,
                 Err(err) => {
-                    let _ = self.finish_turn(&session, true).await;
-                    cleanup_prompt_state(&session).await;
+                    let _ = self.finish_turn(session, true).await;
+                    cleanup_prompt_state(session).await;
                     return Err(err);
                 }
             };
@@ -1679,16 +1711,18 @@ impl AcpRuntime {
                         // Cancellation-induced failures still complete as cancelled.
                         // The client pre-marked its tools on session/cancel, so
                         // only buffer cleanup runs here.
-                        self.finish_turn(&session, false).await?;
-                        cleanup_prompt_state(&session).await;
+                        self.finish_turn(session, false).await?;
+                        cleanup_prompt_state(session).await;
                         self.write_result(rpc_id, prompt_response("cancelled", &turn_usage))
                             .await?;
+                        let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
                         return Ok(());
                     }
-                    self.finish_turn(&session, true).await?;
-                    cleanup_prompt_state(&session).await;
+                    self.finish_turn(session, true).await?;
+                    cleanup_prompt_state(session).await;
                     self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, message)
                         .await?;
+                    let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
                     return Ok(());
                 }
                 ServerEvent::KvCacheRequest { .. } | ServerEvent::RetryRollback { .. } => {
@@ -1784,7 +1818,7 @@ impl AcpRuntime {
                     }
                 }
                 other => {
-                    self.forward_mapped_event(&session, other).await?;
+                    self.forward_mapped_event(session, other).await?;
                 }
             }
         }
@@ -1793,11 +1827,120 @@ impl AcpRuntime {
         let stop_reason = outcome.stop_reason(cancel_requested);
         // The client pre-marks its own tools on session/cancel; any other
         // open tool here is a daemon-side straggler needing a terminal update.
-        self.finish_turn(&session, !cancel_requested).await?;
-        cleanup_prompt_state(&session).await;
+        self.finish_turn(session, !cancel_requested).await?;
+        cleanup_prompt_state(session).await;
         self.write_result(rpc_id, prompt_response(stop_reason, &turn_usage))
             .await?;
+        let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
         Ok(())
+    }
+
+    /// `/poke [on|off|status|continue|pause]`: forwards the runtime command
+    /// to the daemon, relays its reply, and, when the daemon launched a
+    /// follow-up turn (`data["started"]`), streams that turn to the ACP client
+    /// under the same request id instead of sending a new prompt.
+    async fn run_poke_command(
+        &self,
+        rpc_id: Value,
+        session: Arc<DaemonSession>,
+        arg: Option<String>,
+    ) -> Result<()> {
+        let (prompt_id, data, message) = match exchange_poke_control(&session, arg).await {
+            Ok(result) => result,
+            Err(err) => {
+                self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                    .await?;
+                cleanup_prompt_state(&session).await;
+                let _ = self.drain_queued_poke_commands(&session).await;
+                return Ok(());
+            }
+        };
+
+        self.write_notification(
+            "session/update",
+            json!({
+                "sessionId": session.session_id,
+                "update": agent_message_chunk(message),
+            }),
+        )
+        .await?;
+
+        if data.get("started").and_then(Value::as_bool) != Some(true) {
+            self.write_result(rpc_id, prompt_response("end_turn", &TurnUsage::default()))
+                .await?;
+            cleanup_prompt_state(&session).await;
+            let _ = self.drain_queued_poke_commands(&session).await;
+            return Ok(());
+        }
+
+        // The daemon already launched the follow-up turn under the same id.
+        session.cancel_requested.store(false, Ordering::SeqCst);
+        *session.active_prompt_id.lock().await = Some(prompt_id);
+        self.stream_turn_until_done(&session, rpc_id, prompt_id)
+            .await?;
+        Ok(())
+    }
+
+    /// Replays poke controls queued while a prompt owned the reader. Each
+    /// entry gets its daemon reply and an ACP response; a queued bare `/poke`
+    /// can start a turn, which is streamed like any other. `prompt_running`
+    /// is CAS-claimed per entry and released by that entry's terminal path;
+    /// a claim held by another prompt is never released here.
+    async fn drain_queued_poke_commands(&self, session: &DaemonSession) -> Result<()> {
+        loop {
+            let entry = {
+                let mut queue = session
+                    .queued_poke_commands
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                queue.pop_front()
+            };
+            let Some((rpc_id, arg)) = entry else {
+                return Ok(());
+            };
+            if session
+                .prompt_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                let mut queue = session
+                    .queued_poke_commands
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                queue.push_front((rpc_id, arg));
+                return Ok(());
+            }
+            match exchange_poke_control(session, arg).await {
+                Ok((prompt_id, data, message)) => {
+                    self.write_notification(
+                        "session/update",
+                        json!({
+                            "sessionId": session.session_id,
+                            "update": agent_message_chunk(message),
+                        }),
+                    )
+                    .await?;
+                    if data.get("started").and_then(Value::as_bool) == Some(true) {
+                        session.cancel_requested.store(false, Ordering::SeqCst);
+                        *session.active_prompt_id.lock().await = Some(prompt_id);
+                        self.stream_turn_until_done(session, rpc_id, prompt_id)
+                            .await?;
+                    } else {
+                        self.write_result(
+                            rpc_id,
+                            prompt_response("end_turn", &TurnUsage::default()),
+                        )
+                        .await?;
+                        cleanup_prompt_state(session).await;
+                    }
+                }
+                Err(err) => {
+                    self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                        .await?;
+                    cleanup_prompt_state(session).await;
+                }
+            }
+        }
     }
 
     /// Flush end-of-turn mapper cleanup: tools that never finished would stay
@@ -1979,6 +2122,10 @@ impl AcpRuntime {
                     .unwrap_or(effort);
                 Ok(format!("Set reasoning effort to `{selected}`."))
             }
+            // Intercepted by run_prompt before this generic path.
+            AcpSlashCommand::Poke(_) => {
+                anyhow::bail!("/poke is handled by the dedicated poke path")
+            }
         }
     }
 
@@ -2093,6 +2240,7 @@ impl AcpRuntime {
         stdout.flush().await?;
         Ok(())
     }
+}
 
 /// The one subscription every ACP daemon connection sends: new sessions,
 /// `session/load`/`session/resume`, forks, and reattaches after a daemon
@@ -2124,42 +2272,6 @@ fn acp_subscription(id: u64, cwd: &std::path::Path, target_session_id: Option<St
     }
 }
 
-/// Apply one `session/set_config_option` change on the daemon.
-async fn apply_config_option(session: &DaemonSession, config_id: &str, value: &str) -> Result<()> {
-    let request_id = session.next_id();
-    match config_id {
-        CONFIG_ID_MODEL => {
-            session
-                .send(&Request::SetModel {
-                    id: request_id,
-                    model: value.to_string(),
-                    persist_default: true,
-                })
-                .await?;
-            wait_for_model_changed(session, request_id).await
-        }
-        CONFIG_ID_EFFORT => {
-            session
-                .send(&Request::SetReasoningEffort {
-                    id: request_id,
-                    effort: value.to_string(),
-                    target_session_id: None,
-                })
-                .await?;
-            wait_for_effort_changed(session, request_id).await
-        }
-        other => Err(anyhow::anyhow!("Unknown config option id: {other}")),
-    }
-}
-
-async fn cleanup_prompt_state(session: &DaemonSession) {
-    {
-        let mut active = session.active_prompt_id.lock().await;
-        *active = None;
-    }
-    session.cancel_requested.store(false, Ordering::SeqCst);
-    session.prompt_running.store(false, Ordering::SeqCst);
-}
 
 async fn wait_for_done(session: &DaemonSession, request_id: u64) -> Result<()> {
     loop {
@@ -2172,14 +2284,44 @@ async fn wait_for_done(session: &DaemonSession, request_id: u64) -> Result<()> {
     }
 }
 
-async fn request_history(session: &DaemonSession) -> Result<ServerEvent> {
+/// Sends a `poke` runtime command and waits for its matching result. Reader
+/// ownership follows the session: while a prompt is running its turn loop
+/// consumes events, so callers must not race this against an active turn.
+async fn exchange_poke_control(
+    session: &DaemonSession,
+    arg: Option<String>,
+) -> Result<(u64, Value, String)> {
+    let args = arg.into_iter().collect::<Vec<_>>();
     let id = session.next_id();
-    session.send(&Request::GetHistory { id }).await?;
+    session
+        .send(&Request::RuntimeCommand {
+            id,
+            command: "poke".to_string(),
+            args,
+        })
+        .await?;
     loop {
         match session.read_event().await? {
             ServerEvent::Ack { .. } => {}
-            event @ ServerEvent::History { id: event_id, .. } if event_id == id => {
-                return Ok(event);
+            ServerEvent::RuntimeCommandResult {
+                id: event_id,
+                data,
+                message,
+                ..
+            } if event_id == id => return Ok((id, data, message)),
+            ServerEvent::Error {
+                id: event_id,
+                message,
+                ..
+            } if event_id == id => anyhow::bail!(message),
+            _ => {}
+        }
+    }
+}
+
+
+impl AcpRuntime {
+
     async fn wait_for_done(&self, session: &DaemonSession, request_id: u64) -> Result<()> {
         loop {
             match self.read_event_mapped(session).await? {
@@ -2346,7 +2488,7 @@ fn resolve_acp_skill_invocation(
 /// contain whitespace or shadow built-in commands are not advertised (they can
 /// still be invoked by typing the slash command).
 fn acp_skill_commands(skills: &crate::skill::SkillRegistry) -> Vec<Value> {
-    const BUILTIN: [&str; 3] = ["model", "models", "effort"];
+    const BUILTIN: [&str; 4] = ["model", "models", "effort", "poke"];
     skills
         .list()
         .into_iter()
@@ -2370,6 +2512,7 @@ enum AcpSlashCommand {
     Model(Option<String>),
     Models,
     Effort(Option<String>),
+    Poke(Option<String>),
 }
 
 fn parse_acp_slash_command(text: &str) -> Option<Result<AcpSlashCommand>> {
@@ -2389,6 +2532,7 @@ fn parse_acp_slash_command(text: &str) -> Option<Result<AcpSlashCommand>> {
         "models" if argument.is_none() => Some(Ok(AcpSlashCommand::Models)),
         "models" => Some(Err(anyhow::anyhow!("/models does not accept an argument"))),
         "effort" => Some(Ok(AcpSlashCommand::Effort(argument))),
+        "poke" => Some(Ok(AcpSlashCommand::Poke(argument))),
         _ => None,
     }
 }

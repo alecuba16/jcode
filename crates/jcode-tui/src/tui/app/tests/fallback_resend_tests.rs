@@ -158,7 +158,7 @@ fn test_antigravity_individual_quota_429_immediately_auto_fails_over_without_rat
             write_test_config(
                 "[provider]\ncross_provider_failover = \"countdown\"\nexhausted_usage_immediate_failover = true\n",
             );
-            seed_failover_openai_accounts();
+            seed_failover_openai_fox();
             crate::auth::account_pool::AccountPool {
                 members: vec!["antigravity".into(), "openai:openai-2".into()],
                 excluded: vec![],
