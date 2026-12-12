@@ -540,7 +540,7 @@ mod tests {
                 "personal".into(),
                 "claude".into(),
             ],
-            ..Default::default()
+            ..AccountPool::default()
         };
         for (key, priority) in [
             ("openai-api", 2),
@@ -574,7 +574,7 @@ mod tests {
     fn rotation_stays_with_highest_available_tier_before_lower_tiers() {
         let mut pool = AccountPool {
             members: vec!["openai:a".into(), "openai:work".into(), "openai:b".into()],
-            ..Default::default()
+            ..AccountPool::default()
         };
         pool.set_priority("openai:a", 0);
         pool.set_priority("openai:b", 0);

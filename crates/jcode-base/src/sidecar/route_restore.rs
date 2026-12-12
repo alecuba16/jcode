@@ -102,6 +102,13 @@ impl super::Sidecar {
                     .zip(session.route_api_method.as_deref()),
             );
         }
+        // Read the configured effort once and pin it on the provider fork (and
+        // the sidecar's own override) so `agents.memory_effort` reaches both
+        // transport shapes `for_session` can build. Providers without an
+        // effort knob reject; keep their default.
+        let configured_effort = super::effort::normalized_memory_effort(
+            crate::config::Config::load().agents.memory_effort,
+        );
         if let Some(model) = model.as_deref()
             && let Some(provider) = crate::provider::active_provider_fork()
         {
@@ -115,13 +122,20 @@ impl super::Sidecar {
                 model.to_string()
             };
             if crate::provider::set_model_with_auth_refresh(provider.as_ref(), &request).is_ok() {
+                if let Some(effort) = configured_effort.as_deref()
+                    && let Err(err) = provider.set_reasoning_effort(effort)
+                {
+                    crate::logging::warn(&format!(
+                        "Ignoring memory effort '{effort}' for provider sidecar: {err}"
+                    ));
+                }
                 return Self {
                     client: crate::provider::shared_http_client(),
                     model: provider.model(),
                     max_tokens: DEFAULT_MAX_TOKENS,
                     backend: SidecarBackend::Provider,
                     provider: Some(provider),
-                    reasoning_override: None,
+                    reasoning_override: configured_effort,
                     provider_model_override: None,
                     dormant: false,
                     forced_backend: false,

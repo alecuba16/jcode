@@ -168,7 +168,7 @@ pub(crate) fn thread_cpu_ns() -> u64 {
     time.sec as u64 * 1_000_000_000 + time.nsec as u64
 }
 
-#[allow(dead_code)]
+#[cfg(target_os = "linux")]
 fn old_pipeline(input: Vec<Value>) -> Value {
     original(
         "gpt-5.4",
@@ -184,7 +184,8 @@ fn old_pipeline(input: Vec<Value>) -> Value {
         None,
     )
 }
-#[allow(dead_code)]
+
+#[cfg(target_os = "linux")]
 fn new_pipeline(input: Vec<Value>) -> Value {
     OpenAIProvider::build_response_request(
         "gpt-5.4",

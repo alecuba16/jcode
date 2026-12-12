@@ -128,6 +128,7 @@ impl App {
         }
     }
 
+    #[expect(dead_code)]
     #[cfg(test)]
     #[cfg_attr(test, allow(dead_code))]
     pub(super) fn start_background_client_update(&mut self, session_id: String) {

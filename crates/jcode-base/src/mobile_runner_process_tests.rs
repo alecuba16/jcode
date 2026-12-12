@@ -73,7 +73,11 @@ fn fake_child() {
             // this fixture process writes to stdout/stderr again before it exits.
             #[allow(clippy::multiple_unsafe_ops_per_block)]
             unsafe {
+                // SAFETY: fd 1, standard output of this fixture process.
                 libc::close(1);
+            }
+            // SAFETY: fd 2, standard error of this fixture process.
+            unsafe {
                 libc::close(2);
             }
         }

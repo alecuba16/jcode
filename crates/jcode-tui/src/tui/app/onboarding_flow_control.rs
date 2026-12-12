@@ -759,6 +759,7 @@ impl App {
     }
 
     /// Compatibility helper mapping Yes/No to OpenAI vs Skip.
+    #[expect(dead_code)]
     #[cfg(test)]
     #[cfg_attr(test, allow(dead_code))]
     pub(super) fn onboarding_answer_login_openai(&mut self, wants_openai: bool) {

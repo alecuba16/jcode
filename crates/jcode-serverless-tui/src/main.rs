@@ -347,16 +347,8 @@ pub fn demo_snapshot() -> GatewayStatusSnapshot {
         ],
         tenant_hardware: Some(jcode_serverless::gateway::TenantHardwareSnapshot {
             turn_cpu_window_secs: Some(10),
-            session_cpu_host_shares: [(
-                "jeremy".to_string(),
-                [("sess_jcode_main".to_string(), 0.072)].into(),
-            )]
-            .into(),
-            session_disk_bytes: [(
-                "jeremy".to_string(),
-                [("sess_jcode_main".to_string(), 1_572_864)].into(),
-            )]
-            .into(),
+            turn_cpu_host_shares: [("jeremy".to_string(), 0.072)].into(),
+            tenant_session_disk_bytes: [("jeremy".to_string(), 1_572_864)].into(),
             ..Default::default()
         }),
         tenant_entitlements: vec![jcode_serverless::gateway::TenantEntitlementSnapshot {

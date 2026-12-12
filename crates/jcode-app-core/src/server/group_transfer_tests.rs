@@ -616,6 +616,8 @@ async fn scoped_admission_allows_unrelated_turn_but_rejects_any_selected_swarm_c
             // yield a JoinHandle, which is itself awaitable (async_yields_async).
             #[allow(clippy::async_yields_async)]
             async move {
+                // Detached callback: the spawned future runs on the gate's task,
+                // while the async block must yield the JoinHandle for abort.
                 callback_gate.spawn(std::future::pending::<()>()).unwrap()
             },
         )

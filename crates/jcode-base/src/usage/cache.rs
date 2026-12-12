@@ -401,7 +401,7 @@ mod account_snapshot_tests {
         let lower = "claude:quota-order-lower".to_string();
         let mut pool = AccountPool {
             members: vec![unknown.clone(), healthy.clone(), lower.clone()],
-            ..Default::default()
+            ..AccountPool::default()
         };
         pool.set_priority(&unknown, 0);
         pool.set_priority(&healthy, 0);

@@ -1137,17 +1137,12 @@ fn session_resources(snap: &GatewayStatusSnapshot, tenant: &str, session: &str) 
         return "-".into();
     };
     let cpu = hw.turn_cpu_window_secs.map(|_| {
-        hw.session_cpu_host_shares
+        hw.turn_cpu_host_shares
             .get(tenant)
-            .and_then(|m| m.get(session))
             .copied()
             .unwrap_or_default()
     });
-    let disk = hw
-        .session_disk_bytes
-        .get(tenant)
-        .and_then(|m| m.get(session))
-        .copied();
+    let disk = hw.tenant_session_disk_bytes.get(tenant).copied();
     if cpu.is_none() && disk.is_none() {
         return "-".into();
     }

@@ -56,14 +56,21 @@ fn decode_key_event_via_pty(bytes: &[u8]) -> Option<(crossterm::event::KeyCode, 
     if pid == 0 {
         // Child: adopt the PTY as the controlling terminal, then let crossterm
         // read and decode. Report `code_tag,modifier_bits` over the pipe.
-        // SAFETY: single-threaded child; fds are valid.
+        // SAFETY: single-threaded child; fds are valid. Closing the
+        // controller inherited from the parent is part of the same adoption.
         #[allow(clippy::multiple_unsafe_ops_per_block)]
         unsafe {
             libc::close(controller);
+        }
+        // Safety: the pipe read end belongs to the parent.
+        unsafe {
             libc::close(result_pipe[0]);
-            if libc::login_tty(device) != 0 {
-                libc::_exit(2);
-            }
+        }
+        // Safety: login_tty in a single-threaded forked child.
+        let login_ok = unsafe { libc::login_tty(device) };
+        if login_ok != 0 {
+            // Safety: immediate exit without unwinding in the forked child.
+            unsafe { libc::_exit(2) };
         }
         let payload = match crossterm::terminal::enable_raw_mode() {
             Ok(()) => match crossterm::event::read() {
@@ -84,15 +91,21 @@ fn decode_key_event_via_pty(bytes: &[u8]) -> Option<(crossterm::event::KeyCode, 
             let mut out = std::fs::File::from_raw_fd(result_pipe[1]);
             let _ = out.write_all(payload.as_bytes());
             let _ = out.flush();
+        }
+        // Safety: exiting without unwinding in a forked child.
+        unsafe {
             libc::_exit(0);
         }
     }
 
     // Parent: feed the bytes, then collect the child's verdict.
-    // SAFETY: fds are valid and owned here.
+    // SAFETY: the PTY device fd is valid and owned here.
     #[allow(clippy::multiple_unsafe_ops_per_block)]
     unsafe {
         libc::close(device);
+    }
+    // Safety: the pipe write end is valid and owned here.
+    unsafe {
         libc::close(result_pipe[1]);
     }
     // SAFETY: controller is a valid fd owned by this scope.

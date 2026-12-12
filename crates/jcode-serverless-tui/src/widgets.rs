@@ -14,6 +14,8 @@ pub enum Tone {
     Warn,
     Bad,
     Plain,
+    #[expect(dead_code)]
+    Dim,
 }
 
 // jcode-tui-style default palette roles
@@ -37,6 +39,7 @@ pub fn tone_color(t: Tone) -> Color {
         Tone::Warn => WARN,
         Tone::Bad => BAD,
         Tone::Plain => INK,
+        Tone::Dim => FAINT,
     }
 }
 

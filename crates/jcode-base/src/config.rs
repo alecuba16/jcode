@@ -67,6 +67,7 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_CHECK_UPDATES",
     "JCODE_BING_API_KEY",
     "JCODE_BLOCK_LID_CLOSE",
+    "JCODE_BROWSER_HANDOFF",
     "JCODE_BING_API_KEY_ENV",
     "JCODE_BING_MARKET",
     "JCODE_CENTERED_TOGGLE_KEY",
@@ -100,6 +101,8 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_DISCORD_CHANNEL_ID",
     "JCODE_DISCORD_REPLY_ENABLED",
     "JCODE_DISPLAY_CENTERED",
+    "JCODE_SINGLE_OVERVIEW",
+    "JCODE_OVERVIEW_PINNED",
     "JCODE_EFFORT_DECREASE_KEY",
     "JCODE_EFFORT_INCREASE_KEY",
     "JCODE_SPEED_DECREASE_KEY",
@@ -143,6 +146,7 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "JCODE_MEMORY_EMBEDDING_DIM",
     "JCODE_MEMORY_EMBEDDING_MODEL",
     "JCODE_MEMORY_ENABLED",
+    "JCODE_MEMORY_EFFORT",
     "JCODE_MEMORY_JEV_PROVIDER",
     "JCODE_BROWSER_JEV_PROVIDER",
     "JCODE_VOICE_JEV_PROVIDER",
@@ -763,6 +767,8 @@ impl Default for Config {
             autoreview: AutoReviewConfig::default(),
             autojudge: AutoJudgeConfig::default(),
             launch_hotkeys: LaunchHotkeysConfig::default(),
+            file_mention: FileMentionConfig::default(),
+            memory_optimize: MemoryOptimizeConfig::default(),
             desktop: None,
         }
     }
