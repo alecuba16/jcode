@@ -361,8 +361,19 @@ pub(super) fn compact_git_summary_height(data: &InfoWidgetData) -> u16 {
         .filter(|commit| commit.unpushed)
         .count();
     u16::from(unpushed > 0 || git.ahead > 0)
-        + u16::from(git.dirty_total > 0)
-        + u16::from(git.total_commits.is_some_and(|total| total > 0))
+}
+
+/// Height of the MCP section in the compact overview. Mirrors
+/// `render_mcp_servers_line` exactly: one row when a joined line fits the
+/// width, otherwise a header row plus one row per server.
+fn compact_mcp_height(data: &InfoWidgetData, inner_width: usize) -> u16 {
+    if data.mcp_servers.is_empty() {
+        return 0;
+    }
+    u16::try_from(
+        super::info_widget::render_mcp_servers_line(&data.mcp_servers, inner_width as u16).len(),
+    )
+    .unwrap_or(u16::MAX)
 }
 
 /// Overview rows used by the agent-name list, mirroring
@@ -399,6 +410,7 @@ pub(super) fn compact_overview_height(data: &InfoWidgetData, width: u16) -> u16 
         + compact_session_identity_height(data)
         + compact_todos_summary_height(data)
         + compact_background_summary_height(data)
+        + compact_mcp_height(data, width as usize)
         + compact_service_tier_height(data)
         + compact_usage_height(data)
         + compact_compaction_height(data)
@@ -415,6 +427,22 @@ mod tests {
     use crate::tui::info_widget::MemoryScope;
     use crate::tui::info_widget::{BackgroundInfo, InfoWidgetData, MemoryInfo, MemoryRow};
     use std::collections::HashMap;
+
+    #[test]
+    fn mcp_section_height_mirrors_the_one_line_renderer() {
+        let data = InfoWidgetData {
+            model: Some("gpt-test".to_string()),
+            mcp_servers: vec![("filesystem".to_string(), 5), ("github".to_string(), 2)],
+            ..Default::default()
+        };
+        // Wide widget: the joined line fits, so the MCP section is one row.
+        let wide = compute_page_layout(&data, 60, 10);
+        assert_eq!(wide.max_page_height, 1, "model(0) + mcp(1) = 1");
+        // Narrow widget: neither the full nor the compact joined line fits,
+        // so the renderer falls back to a header plus one row per server.
+        let narrow = compute_page_layout(&data, 20, 10);
+        assert_eq!(narrow.max_page_height, 3, "mcp header + 2 servers = 3");
+    }
 
     #[test]
     fn compute_page_layout_falls_back_to_compact_page() {

@@ -1837,6 +1837,13 @@ impl crate::tui::TuiState for App {
                 )
             })
             .unwrap_or((totals.total_input_tokens, totals.total_output_tokens));
+        let mut mcp_servers: Vec<(String, usize)> = self
+            .mcp_server_names
+            .iter()
+            .filter(|(_, tool_count)| *tool_count > 0)
+            .map(|(name, tool_count)| (name.clone(), *tool_count))
+            .collect();
+        mcp_servers.sort_by(|left, right| left.0.cmp(&right.0));
 
         crate::tui::info_widget::InfoWidgetData {
             startup_runtime_pending: self.is_remote && self.remote_startup_phase.is_some(),
@@ -1922,6 +1929,7 @@ impl crate::tui::TuiState for App {
             todos_summary,
             swarm_info,
             background_info,
+            mcp_servers,
             usage_info,
             usage_display_used: crate::config::config().display.usage_display_used(),
             tokens_per_second,
