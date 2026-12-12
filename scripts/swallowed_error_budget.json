@@ -1,9 +1,9 @@
 {
-  "total": 3904,
+  "total": 3907,
   "totals_by_pattern": {
-    "dot_ok": 1600,
+    "dot_ok": 1601,
     "let_underscore": 1355,
-    "unwrap_or_default": 949
+    "unwrap_or_default": 951
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -1047,9 +1047,9 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/memory.rs": {
-      "dot_ok": 1,
+      "dot_ok": 2,
       "let_underscore": 3,
-      "unwrap_or_default": 2
+      "unwrap_or_default": 3
     },
     "crates/jcode-base/src/memory/activity.rs": {
       "dot_ok": 1,
@@ -1075,6 +1075,11 @@
       "dot_ok": 2,
       "let_underscore": 3,
       "unwrap_or_default": 0
+    },
+    "crates/jcode-base/src/memory_optimize.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
     },
     "crates/jcode-base/src/memory_rerank.rs": {
       "dot_ok": 2,
