@@ -599,6 +599,7 @@ mod tests {
             )
             .unwrap()
             .await
+            .unwrap()
             .unwrap();
         assert!(gate.try_idle_sessions(&selected).is_none());
         assert!(

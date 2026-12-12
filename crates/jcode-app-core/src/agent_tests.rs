@@ -1898,6 +1898,7 @@ async fn memory_injection_message_defaults_to_ephemeral_history() {
         computed_at: Instant::now(),
         count: 1,
         memory_ids: vec!["mem-ephemeral".to_string()],
+        entry_scopes: Vec::new(),
     };
 
     let (message, persisted) = agent.prepare_memory_injection_message(&memory);
@@ -1931,6 +1932,7 @@ async fn memory_injection_message_can_persist_to_history() {
         computed_at: Instant::now(),
         count: 1,
         memory_ids: vec!["mem-persisted".to_string()],
+        entry_scopes: Vec::new(),
     };
 
     let (message, persisted) = agent.prepare_memory_injection_message(&memory);

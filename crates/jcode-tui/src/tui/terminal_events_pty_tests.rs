@@ -144,10 +144,12 @@ fn live_queries_and_fragmented_color_replies_work_through_crossterm() {
         )
     };
     assert_eq!(openpty_result, 0);
-    // SAFETY: these descriptors are newly allocated and exclusively owned.
+    // SAFETY: these descriptors are newly allocated and exclusively owned,
+    // and each File wrapper is the sole owner of its descriptor.
     #[allow(clippy::multiple_unsafe_ops_per_block)]
     let mut master = unsafe { std::fs::File::from_raw_fd(master) };
-    // SAFETY: same openpty allocation, the slave end is exclusively owned.
+    // SAFETY: same openpty allocation; the slave wrapper is the sole owner of
+    // its descriptor, matching master's exclusive ownership.
     let slave = unsafe { std::fs::File::from_raw_fd(slave) };
     let mut command = jcode_env::command(std::env::current_exe().unwrap());
     command
