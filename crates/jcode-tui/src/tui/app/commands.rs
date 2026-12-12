@@ -185,7 +185,6 @@ pub(super) fn queue_memory_optimize_turn(
         app.push_display_message(DisplayMessage::system(display_notice));
         super::commands_improve::start_synthetic_user_turn(app, prompt);
     }
->>>>>>> fix/memory
 }
 
 pub(super) fn is_todo_confidence_summary_message(message: &str) -> bool {

@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match recording.try_event() {
             Some(NariEvent::Finished(r)) => {
                 timing::mark("finished observed by caller");
-                let t = r?;
+                let t = r.map_err(Box::<dyn std::error::Error>::from)?;
                 eprintln!("transcript_chars={} (live {chars})", t.chars().count());
                 break;
             }
