@@ -1,8 +1,8 @@
 {
-  "total": 3904,
+  "total": 3906,
   "totals_by_pattern": {
-    "dot_ok": 1600,
-    "let_underscore": 1355,
+    "dot_ok": 1601,
+    "let_underscore": 1356,
     "unwrap_or_default": 949
   },
   "tracked_files": {
@@ -1666,6 +1666,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
+    "crates/jcode-provider-core/src/image_capability.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-provider-core/src/models.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -1843,7 +1848,7 @@
     },
     "crates/jcode-provider-openrouter-runtime/src/openrouter_sse_stream.rs": {
       "dot_ok": 1,
-      "let_underscore": 7,
+      "let_underscore": 8,
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-openrouter-runtime/src/request_headers.rs": {
