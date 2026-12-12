@@ -122,7 +122,7 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/notifications.rs": {
-      "dot_ok": 3,
+      "dot_ok": 2,
       "let_underscore": 7,
       "unwrap_or_default": 4
     },
@@ -333,7 +333,7 @@
     },
     "crates/jcode-app-core/src/server/reload_state.rs": {
       "dot_ok": 1,
-      "let_underscore": 13,
+      "let_underscore": 11,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/server/runtime_ssh_loops.rs": {
@@ -359,7 +359,7 @@
     "crates/jcode-app-core/src/server/swarm.rs": {
       "dot_ok": 8,
       "let_underscore": 5,
-      "unwrap_or_default": 10
+      "unwrap_or_default": 9
     },
     "crates/jcode-app-core/src/server/swarm_channels.rs": {
       "dot_ok": 0,
@@ -1127,7 +1127,7 @@
       "unwrap_or_default": 2
     },
     "crates/jcode-base/src/platform.rs": {
-      "dot_ok": 1,
+      "dot_ok": 0,
       "let_underscore": 9,
       "unwrap_or_default": 0
     },
@@ -1138,7 +1138,7 @@
     },
     "crates/jcode-base/src/process_title.rs": {
       "dot_ok": 1,
-      "let_underscore": 1,
+      "let_underscore": 0,
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/prompt.rs": {
@@ -2577,7 +2577,7 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/input.rs": {
-      "dot_ok": 12,
+      "dot_ok": 9,
       "let_underscore": 3,
       "unwrap_or_default": 3
     },
@@ -3240,21 +3240,6 @@
       "dot_ok": 2,
       "let_underscore": 3,
       "unwrap_or_default": 0
-    },
-    "crates/jcode-session-types/src/prelowercased_tokenization_probe.rs": {
-      "dot_ok": 0,
-      "let_underscore": 2,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-transport/src/windows.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
-    "src/cli/dispatch.rs": {
-      "dot_ok": 3,
-      "let_underscore": 4,
-      "unwrap_or_default": 1
     }
   },
   "version": 1
