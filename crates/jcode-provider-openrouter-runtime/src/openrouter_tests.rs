@@ -1284,6 +1284,10 @@ pub(super) fn make_provider() -> OpenRouterProvider {
         provider_pin: Arc::new(Mutex::new(None)),
         endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
         http_header_overrides: HeaderMap::new(),
+        random_header_candidates: std::sync::Arc::new(std::collections::BTreeMap::new()),
+        random_header_rotation: std::sync::Arc::new(std::sync::Mutex::new(
+            jcode_base::provider_catalog::RandomHeaderRotation::default(),
+        )),
     }
 }
 
@@ -1326,6 +1330,10 @@ pub(crate) fn make_custom_compatible_provider() -> OpenRouterProvider {
         provider_pin: Arc::new(Mutex::new(None)),
         endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
         http_header_overrides: HeaderMap::new(),
+        random_header_candidates: std::sync::Arc::new(std::collections::BTreeMap::new()),
+        random_header_rotation: std::sync::Arc::new(std::sync::Mutex::new(
+            jcode_base::provider_catalog::RandomHeaderRotation::default(),
+        )),
     }
 }
 
@@ -3414,6 +3422,10 @@ fn midstream_transport_fault_emits_retry_rollback_before_replay() {
             },
             false,
             HeaderMap::new(),
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
             new_conversation_id(),
             request,
             false,
@@ -3909,11 +3921,14 @@ fn named_provider_model_display_name_appears_in_model_routes() {
     let provider =
         OpenRouterProvider::new_named_openai_compatible("custom", &profile).expect("provider");
     let routes = provider.model_routes();
+    // Runtime routes carry raw IDs; the display name is a detail marker so
+    // picking the route cannot resolve to a different configured model.
     assert!(
-        routes.iter().any(|r| r.model == "Friendly Name"
+        routes.iter().any(|r| r.model == "raw-model-id"
             && r.provider == "My Custom Provider"
-            && r.api_method == "openai-compatible:custom"),
-        "route should carry display name and provider label; got: {routes:?}"
+            && r.api_method == "openai-compatible:custom"
+            && r.detail.contains("display: Friendly Name")),
+        "route should carry raw id with display name in detail; got: {routes:?}"
     );
 }
 
@@ -4037,8 +4052,8 @@ fn named_provider_cost_config_converts_to_route_cheapness() {
     let routes = provider.model_routes();
     let route = routes
         .iter()
-        .find(|r| r.model == "Friendly Name")
-        .expect("route with display name should exist");
+        .find(|r| r.model == "raw-model-id")
+        .expect("route with raw model id should exist");
     // model_routes() on the runtime currently returns cheapness: None; the
     // cost-derived cheapness is attached in catalog_routes. This test
     // verifies the cost config is properly parsed and available in the
@@ -4203,6 +4218,10 @@ fn image_modality_rejection_is_retried_with_filtered_request() {
             },
             false,
             HeaderMap::new(),
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
             new_conversation_id(),
             request,
             false,
@@ -4292,6 +4311,10 @@ fn sse_error_event_image_rejection_is_retried_with_filtered_request() {
             },
             false,
             HeaderMap::new(),
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
             new_conversation_id(),
             request,
             false,
@@ -4439,6 +4462,10 @@ fn non_image_requests_get_no_modality_retry() {
             },
             false,
             HeaderMap::new(),
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
             new_conversation_id(),
             request,
             false,
@@ -4503,6 +4530,10 @@ fn image_modality_retry_survives_max_retries_one() {
             },
             false,
             HeaderMap::new(),
+            std::sync::Arc::new(std::collections::BTreeMap::new()),
+            std::sync::Arc::new(std::sync::Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
             new_conversation_id(),
             request,
             false,

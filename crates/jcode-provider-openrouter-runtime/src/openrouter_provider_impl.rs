@@ -329,6 +329,8 @@ impl Provider for OpenRouterProvider {
         // same stripped form the lookups use.
         let model_for_stream = self.strip_session_profile_prefix(&model).to_string();
         let http_header_overrides = self.http_header_overrides.clone();
+        let random_header_candidates = Arc::clone(&self.random_header_candidates);
+        let random_header_rotation = Arc::clone(&self.random_header_rotation);
         let provider_pin = Arc::clone(&self.provider_pin);
         // Same capability scope `supports_image_input` looks up under: the
         // stream records rejections under the identical key the lookup uses.
@@ -350,6 +352,8 @@ impl Provider for OpenRouterProvider {
                 auth,
                 send_openrouter_headers,
                 http_header_overrides,
+                random_header_candidates,
+                random_header_rotation,
                 conversation_id,
                 request_for_retries,
                 false,
@@ -841,6 +845,17 @@ impl Provider for OpenRouterProvider {
                 };
                 let raw_model_id = self.resolve_display_name_to_id(&model);
                 let raw_model_key = Self::normalized_model_key(&raw_model_id);
+                let route_detail = if raw_model_id != model {
+                    // Runtime routes carry raw IDs; keep the display name only
+                    // as a detail marker so the picker can still show it.
+                    if route_detail.trim().is_empty() {
+                        format!("display: {model}")
+                    } else {
+                        format!("{route_detail}; display: {model}")
+                    }
+                } else {
+                    route_detail
+                };
                 let route_detail =
                     if let Some(max_tokens) = self.max_output_tokens_for_key(&raw_model_key) {
                         if route_detail.trim().is_empty() {
@@ -852,7 +867,7 @@ impl Provider for OpenRouterProvider {
                         route_detail
                     };
                 jcode_provider_core::ModelRoute {
-                    model,
+                    model: raw_model_id,
                     provider: provider_label.clone(),
                     api_method: api_method.clone(),
                     available: true,
@@ -1064,6 +1079,8 @@ impl Provider for OpenRouterProvider {
             endpoints_cache: Arc::clone(&self.endpoints_cache),
             endpoint_refresh: Arc::clone(&self.endpoint_refresh),
             http_header_overrides: self.http_header_overrides.clone(),
+            random_header_candidates: Arc::clone(&self.random_header_candidates),
+            random_header_rotation: Arc::clone(&self.random_header_rotation),
         })
     }
 }
@@ -1131,6 +1148,8 @@ impl OpenRouterProvider {
         let provider_pin = Arc::clone(&self.provider_pin);
         let capability_scope_key = self.capability_scope_key();
         let http_header_overrides = self.http_header_overrides.clone();
+        let random_header_candidates = Arc::clone(&self.random_header_candidates);
+        let random_header_rotation = Arc::clone(&self.random_header_rotation);
         tokio::spawn(async move {
             if tx
                 .send(Ok(StreamEvent::ConnectionType {
@@ -1147,6 +1166,8 @@ impl OpenRouterProvider {
                 auth,
                 false,
                 http_header_overrides,
+                random_header_candidates,
+                random_header_rotation,
                 conversation_id,
                 request,
                 true,

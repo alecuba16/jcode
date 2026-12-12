@@ -727,6 +727,14 @@ pub struct NamedProviderConfig {
     /// Applied after jcode's own headers, overriding any same-named header.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub headers: std::collections::BTreeMap<String, String>,
+    /// Header names mapped to candidate values; one candidate is picked at
+    /// random per outgoing request, overriding any same-named `headers` entry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub random_headers: std::collections::BTreeMap<String, Vec<String>>,
+    /// Rotate the random-header identity every N requests: 0 = disabled
+    /// (default), 1 = new pick per request, N = keep the pick for N requests.
+    #[serde(default)]
+    pub random_headers_rotation_requests: u64,
     /// Override the `User-Agent` header for requests to this provider.
     /// Takes precedence over the global `[provider].user_agent` value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -796,6 +804,8 @@ impl Default for NamedProviderConfig {
             auth: NamedProviderAuth::Bearer,
             auth_header: None,
             headers: std::collections::BTreeMap::new(),
+            random_headers: std::collections::BTreeMap::new(),
+            random_headers_rotation_requests: 0,
             user_agent: None,
             api_key_env: None,
             api_key: None,
@@ -1566,11 +1576,6 @@ pub struct ProviderConfig {
     /// profiles' own `headers` take precedence per header name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub headers: std::collections::BTreeMap<String, String>,
-    /// Base delay (seconds) between auto-retry attempts after a remote request
-    /// error. The actual backoff is linear: `base * attempt_number`. Default: 2.
-    /// Overridable via `JCODE_AUTO_RETRY_BASE_DELAY_SECS`. Raise this for shared
-    /// gateways that return 429 without a `retry-after` header, so retries are
-    /// gentler instead of hammering the endpoint at 2s/4s/6s.
     #[serde(
         default = "default_auto_retry_base_delay_secs",
         deserialize_with = "deserialize_auto_retry_base_delay_secs"
@@ -1589,6 +1594,16 @@ pub struct ProviderConfig {
     /// run without the gate. Overridable via `JCODE_RISK_GATE_ENABLED`.
     #[serde(default = "default_risk_gate_enabled")]
     pub risk_gate_enabled: bool,
+    /// Header names mapped to candidate values; one candidate is picked at
+    /// random per outgoing request, overriding any same-named `headers` entry.
+    /// Provider profiles' own `random_headers` take precedence per header name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub random_headers: std::collections::BTreeMap<String, Vec<String>>,
+    /// Rotate the random-header identity every N requests: 0 = disabled
+    /// (default), 1 = new pick per request, N = keep the pick for N requests.
+    /// Provider profiles' own value wins when > 0.
+    #[serde(default)]
+    pub random_headers_rotation_requests: u64,
 }
 
 fn default_risk_gate_enabled() -> bool {
@@ -1632,6 +1647,8 @@ impl Default for ProviderConfig {
             auto_retry_enabled: true,
             auto_retry_max_attempts: 3,
             risk_gate_enabled: true,
+            random_headers: std::collections::BTreeMap::new(),
+            random_headers_rotation_requests: 0,
         }
     }
 }
