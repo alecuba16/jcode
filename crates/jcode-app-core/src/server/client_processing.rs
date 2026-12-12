@@ -163,7 +163,6 @@ fn delivered_replay_is_reminder_only(content: &str, image_count: usize) -> bool 
     content.trim().is_empty() && image_count == 0
 }
 
-
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn start_processing_message(
     message: ProcessingMessage,
