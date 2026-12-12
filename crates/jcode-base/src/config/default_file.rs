@@ -422,6 +422,16 @@ kv_cache_miss_notices = true
 # time and never rewrites already-sent messages, so provider prompt caches stay
 # valid. Off by default; enable with /fold on.
 output_folding = false
+# ask_user decision chooser: when the agent needs a decision it blocks the turn
+# and shows an inline chooser instead of guessing. Set false to disable: ask_user
+# then never blocks and the agent asks in plain text.
+# Env override: JCODE_DECISIONS
+decisions = true
+# How long ask_user waits for the user before auto-picking the first option,
+# in seconds. 0 (default) waits forever until the user answers, the client
+# disconnects, or the turn is shut down.
+# Env override: JCODE_DECISION_TIMEOUT_SECS
+decision_timeout_secs = 0
 # Update channel: "stable" (releases only) or "main" (latest commits on push)
 # Set to "main" for bleeding edge updates every time code is pushed
 update_channel = "stable"
@@ -1106,6 +1116,14 @@ mod tests {
         assert_eq!(
             config.file_mention.max_files, DEFAULT_FILE_MENTION_MAX_FILES,
             "the template must ship the default @file index cap"
+        );
+        assert!(
+            config.features.decisions,
+            "the template must ship the decision chooser enabled"
+        );
+        assert_eq!(
+            config.features.decision_timeout_secs, 0,
+            "the template must ship the default no-timeout decision chooser"
         );
     }
 

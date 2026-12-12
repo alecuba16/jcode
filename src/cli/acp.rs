@@ -7,10 +7,13 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, mpsc, oneshot};
+
+mod elicitation;
+use elicitation::{PendingRequestMap, parse_elicitation_form};
 
 const ACP_PROTOCOL_VERSION: u64 = 1;
 
@@ -79,6 +82,11 @@ struct JsonRpcMessage {
     id: Option<Value>,
     method: Option<String>,
     params: Value,
+    /// Top-level `result` of a client's response to a request we sent.
+    result: Option<Value>,
+    /// Top-level `error` of a client's response, kept whole so the code
+    /// and message both reach the pending-request waiter.
+    error: Option<Value>,
 }
 
 impl JsonRpcMessage {
@@ -104,6 +112,8 @@ impl JsonRpcMessage {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             params: object.get("params").cloned().unwrap_or(Value::Null),
+            result: object.get("result").cloned(),
+            error: object.get("error").cloned(),
         })
     }
 }
@@ -395,6 +405,12 @@ struct AcpRuntime {
     /// requires rejecting every other request before initialization with
     /// JSON-RPC invalid request (-32600).
     initialized: Arc<AtomicBool>,
+    /// Whether the client advertised `clientCapabilities.elicitation.form`,
+    /// gating `elicitation/create` forwarding of daemon decisions.
+    elicitation_form: Arc<AtomicBool>,
+    /// Outbound request ids -> waiters; entries live only while expected.
+    pending_requests: PendingRequestMap,
+    next_request_id: Arc<AtomicU64>,
 }
 
 impl AcpRuntime {
@@ -418,6 +434,9 @@ impl AcpRuntime {
             compaction_supported: Arc::new(AtomicBool::new(false)),
             plan_supported: Arc::new(AtomicBool::new(false)),
             initialized: Arc::new(AtomicBool::new(false)),
+            elicitation_form: Arc::new(AtomicBool::new(false)),
+            pending_requests: Arc::new(Mutex::new(HashMap::new())),
+            next_request_id: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -480,9 +499,11 @@ impl AcpRuntime {
 
     async fn handle_message(&self, message: JsonRpcMessage) -> Result<()> {
         let Some(method) = message.method.as_deref() else {
-            if let Some(id) = message.id {
+            if let Some(id) = &message.id
+                && !self.resolve_pending_response(&message).await
+            {
                 self.write_error_value(
-                    id,
+                    id.clone(),
                     JSONRPC_INVALID_REQUEST,
                     "JSON-RPC request missing method".to_string(),
                 )
@@ -502,6 +523,8 @@ impl AcpRuntime {
                     .store(capabilities.notices, Ordering::Relaxed);
                 self.plan_supported
                     .store(capabilities.plan, Ordering::SeqCst);
+                self.elicitation_form
+                    .store(parse_elicitation_form(&message.params), Ordering::SeqCst);
                 if let Some(id) = message.id {
                     self.write_result(id, initialize_result(&message.params, self.profile))
                         .await?;
@@ -848,6 +871,7 @@ impl AcpRuntime {
             // would otherwise misattribute to itself.
             if session.prompt_running.load(Ordering::SeqCst) {
                 session.cancel_requested.store(true, Ordering::SeqCst);
+                self.cancel_pending_requests(&session.session_id).await;
                 let cancel_id = session.next_id();
                 let _ = session.send(&Request::Cancel { id: cancel_id }).await;
             }
@@ -922,6 +946,7 @@ impl AcpRuntime {
             return Ok(());
         }
         if let Some(session) = self.sessions.lock().await.remove(&session_id) {
+            self.cancel_pending_requests(&session_id).await;
             let cancel_id = session.next_id();
             let _ = session.send(&Request::Cancel { id: cancel_id }).await;
         }
@@ -1276,6 +1301,9 @@ impl AcpRuntime {
                 supports_user_response: false,
                 supports_server_failover: true,
                 supports_turn_identity: false,
+                // Only with an elicitation-capable client can the chooser
+                // reach the user; otherwise the daemon should not ask.
+                supports_decisions: self.elicitation_form(),
                 crash_on_disconnect: false,
                 continue_on_disconnect: false,
                 id: subscribe_id,
@@ -1373,6 +1401,9 @@ impl AcpRuntime {
                 supports_user_response: false,
                 supports_server_failover: true,
                 supports_turn_identity: false,
+                // Only with an elicitation-capable client can the chooser
+                // reach the user; otherwise the daemon should not ask.
+                supports_decisions: self.elicitation_form(),
                 crash_on_disconnect: false,
                 continue_on_disconnect: false,
                 id: resume_id,
@@ -1680,7 +1711,7 @@ let prompt_id = session.next_id();
     /// `cleanup_prompt_state`.
     async fn stream_turn_until_done(
         &self,
-        session: &DaemonSession,
+        session: &Arc<DaemonSession>,
         rpc_id: Value,
         prompt_id: u64,
     ) -> Result<()> {
@@ -1690,6 +1721,7 @@ let prompt_id = session.next_id();
             let event = match session.read_event().await {
                 Ok(event) => event,
                 Err(err) => {
+                    self.cancel_pending_requests(&session.session_id).await;
                     let _ = self.finish_turn(session, true).await;
                     cleanup_prompt_state(session).await;
                     return Err(err);
@@ -1702,11 +1734,27 @@ let prompt_id = session.next_id();
             outcome.observe(&event, prompt_id);
             match event {
                 ServerEvent::Ack { .. } => {}
+                ServerEvent::DecisionRequest {
+                    request_id,
+                    question,
+                    tool_call_id,
+                    options,
+                } => {
+                    // Own task: teardown cancels the pending elicitation.
+                    self.spawn_decision_forwarding(
+                        Arc::clone(session),
+                        request_id,
+                        question,
+                        tool_call_id,
+                        options,
+                    )
+                }
                 ServerEvent::Done { id } if id == prompt_id => break,
                 ServerEvent::Interrupted
                 | ServerEvent::TurnStopped { .. }
                 | ServerEvent::ProviderGuardrail { .. } => {}
                 ServerEvent::Error { id, message, .. } if id == prompt_id => {
+                    self.cancel_pending_requests(&session.session_id).await;
                     if session.cancel_requested.load(Ordering::SeqCst) {
                         // Cancellation-induced failures still complete as cancelled.
                         // The client pre-marked its tools on session/cancel, so
@@ -1827,6 +1875,7 @@ let prompt_id = session.next_id();
         let stop_reason = outcome.stop_reason(cancel_requested);
         // The client pre-marks its own tools on session/cancel; any other
         // open tool here is a daemon-side straggler needing a terminal update.
+        self.cancel_pending_requests(&session.session_id).await;
         self.finish_turn(session, !cancel_requested).await?;
         cleanup_prompt_state(session).await;
         self.write_result(rpc_id, prompt_response(stop_reason, &turn_usage))
@@ -1886,7 +1935,7 @@ let prompt_id = session.next_id();
     /// can start a turn, which is streamed like any other. `prompt_running`
     /// is CAS-claimed per entry and released by that entry's terminal path;
     /// a claim held by another prompt is never released here.
-    async fn drain_queued_poke_commands(&self, session: &DaemonSession) -> Result<()> {
+    async fn drain_queued_poke_commands(&self, session: &Arc<DaemonSession>) -> Result<()> {
         loop {
             let entry = {
                 let mut queue = session
@@ -1923,7 +1972,8 @@ let prompt_id = session.next_id();
                     if data.get("started").and_then(Value::as_bool) == Some(true) {
                         session.cancel_requested.store(false, Ordering::SeqCst);
                         *session.active_prompt_id.lock().await = Some(prompt_id);
-                        self.stream_turn_until_done(session, rpc_id, prompt_id)
+                        let owned_session = session.clone();
+                        self.stream_turn_until_done(&owned_session, rpc_id, prompt_id)
                             .await?;
                     } else {
                         self.write_result(
@@ -2242,37 +2292,6 @@ let prompt_id = session.next_id();
     }
 }
 
-/// The one subscription every ACP daemon connection sends: new sessions,
-/// `session/load`/`session/resume`, forks, and reattaches after a daemon
-/// restart. The daemon resets connection capabilities per socket, so each
-/// connection must re-advertise them. ACP hosts cannot run the TUI's
-/// client-side account countdown, so ACP always delegates usage/rate-limit
-/// account failover to the daemon (`supports_server_failover`), which applies
-/// the configured pool rules and retries the same turn.
-fn acp_subscription(id: u64, cwd: &std::path::Path, target_session_id: Option<String>) -> Request {
-    Request::Subscribe {
-        system_prompt: None,
-        tool_allowlist: None,
-        supports_pdf_panels: false,
-        supports_user_response: false,
-        supports_server_failover: true,
-        supports_turn_identity: false,
-        crash_on_disconnect: false,
-        continue_on_disconnect: false,
-        id,
-        working_dir: Some(cwd.display().to_string()),
-        selfdev: None,
-        target_session_id,
-        client_instance_id: Some("acp".to_string()),
-        client_has_local_history: false,
-        history_base: None,
-        allow_session_takeover: false,
-        terminal_env: crate::terminal_launch::snapshot_client_terminal_env(),
-        client_name: None,
-    }
-}
-
-
 async fn wait_for_done(session: &DaemonSession, request_id: u64) -> Result<()> {
     loop {
         match session.read_event().await? {
@@ -2590,6 +2609,10 @@ pub(crate) async fn run_acp_command(
 
 #[cfg(test)]
 mod turn_envelope_tests;
+
+#[cfg(test)]
+#[path = "acp/tests_elicitation.rs"]
+mod tests_elicitation;
 
 #[cfg(test)]
 mod tests;
