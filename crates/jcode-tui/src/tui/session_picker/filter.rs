@@ -120,6 +120,7 @@ pub(super) fn short_dir_label(dir: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod search_selection_tests {
     use super::*;
 

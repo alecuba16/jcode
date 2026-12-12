@@ -3,6 +3,14 @@ use super::*;
 // The cwd-grouping resume path needs the full PreviewLoadResult (model and
 // provider key included), so the resume branch cannot reuse upstream's
 // bare-messages test helper `load_pi_preview_from_path`.
+#[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
+pub(in crate::tui::session_picker) fn load_pi_preview_from_path(
+    path: &Path,
+) -> Option<Vec<PreviewMessage>> {
+    load_pi_external_preview(path).map(|preview| preview.messages)
+}
+
 pub(in crate::tui::session_picker) fn load_pi_external_preview(
     path: &Path,
 ) -> Option<PreviewLoadResult> {
