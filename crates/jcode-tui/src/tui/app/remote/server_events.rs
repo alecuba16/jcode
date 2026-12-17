@@ -1743,13 +1743,14 @@ fn handle_server_event_inner(
                     app.remote_todos_requested_at = None;
                 }
                 app.pinned_todos_checked_at = None;
+                app.remote_available_service_tiers = None;
                 app.usage_reset.openai_quota_rejected = false;
             }
             // The initial history snapshot predates an early Message sent on
-            // the same ordered connection, including hidden reload continuations
-            // which have no pending_startup_prompt_echo. Adopting its session id
-            // must not make that in-flight request idle or discard its retry payload.
-            // An actual session switch must still reset the old session's state.
+            // the same ordered connection (including hidden reload continuations
+            // with no pending_startup_prompt_echo). Adopting its session id must
+            // not idle that in-flight request or discard its retry payload; a
+            // real session switch still resets the old session's state.
             let preserve_startup_send = prev_session_id.is_none()
                 && !remote.has_loaded_history()
                 && app.is_processing
@@ -1769,6 +1770,8 @@ fn handle_server_event_inner(
                 app.thinking_prefix_emitted = false;
                 app.thinking_buffer.clear();
                 app.clear_live_usage_state();
+                // Stream windows belong to the old session (greptile 4900783152).
+                app.token_accounting.recent_stream_windows.clear();
                 app.token_accounting.total_cache_reported_input_tokens = 0;
                 app.token_accounting.total_cache_prompt_tokens = 0;
                 app.token_accounting.total_cache_read_tokens = 0;
@@ -1823,11 +1826,10 @@ fn handle_server_event_inner(
             }
             // Facts seeded from the last launch are only a first-frame guess.
             // When History reports a different model, drop them so the snapshot
-            // below is applied exactly as on a cold start (including the
-            // context-window lookup that only runs on a model change). When it
-            // is the same model, keep the remembered server-resolved window:
-            // re-deriving it from the static catalog could briefly show a
-            // different value until the resume ModelChanged lands.
+            // below is applied as on a cold start (including the context-window
+            // lookup that only runs on a model change). Same model: keep the
+            // remembered server-resolved window, re-deriving it from the static
+            // catalog could briefly show a different value.
             if app.remote_session_facts_provisional
                 && provider_model.as_deref() != app.remote_provider_model.as_deref()
             {
