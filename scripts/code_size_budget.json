@@ -87,7 +87,7 @@
     "crates/jcode-tui/src/tui/app/remote.rs": 2042,
     "crates/jcode-tui/src/tui/app/remote/key_handling.rs": 1970,
     "crates/jcode-tui/src/tui/app/remote/reconnect.rs": 1206,
-    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3472,
+    "crates/jcode-tui/src/tui/app/remote/server_events.rs": 3476,
     "crates/jcode-tui/src/tui/app/state_ui.rs": 2128,
     "crates/jcode-tui/src/tui/app/state_ui_input_helpers.rs": 1702,
     "crates/jcode-tui/src/tui/app/state_ui_messages.rs": 1214,
