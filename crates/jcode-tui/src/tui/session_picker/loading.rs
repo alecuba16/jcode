@@ -4,9 +4,9 @@ mod opencode;
 use opencode::load_opencode_session_info;
 #[path = "loading_walk.rs"]
 mod walk;
-use walk::{
-    collect_files_recursive, collect_recent_files_recursive, collect_recent_files_with_truncation,
-};
+#[cfg(test)]
+use walk::collect_recent_files_with_truncation;
+use walk::{collect_files_recursive, collect_recent_files_recursive};
 
 use crate::message::Role;
 use crate::registry::{self, ServerInfo};
@@ -2826,7 +2826,6 @@ pub(super) fn load_codex_external_preview_by_id(session_id: &str) -> Option<Exte
 #[path = "loading/pi_sessions.rs"]
 mod pi_sessions;
 use pi_sessions::load_external_pi_sessions;
-pub(super) use pi_sessions::load_pi_external_preview;
 
 pub(super) fn load_pi_preview_from_path(path: &Path) -> Option<PreviewLoadResult> {
     pi_sessions::load_pi_external_preview(path)
@@ -2847,19 +2846,6 @@ fn load_external_opencode_sessions(scan_limit: usize) -> Vec<SessionInfo> {
     .into_iter()
     .flatten()
     .collect()
-}
-
-#[cfg(test)]
-pub(super) fn load_opencode_preview_from_path(path: &Path) -> Option<Vec<PreviewMessage>> {
-    load_opencode_external_preview(path).map(|preview| preview.messages)
-}
-
-pub(super) fn load_opencode_external_preview(path: &Path) -> Option<ExternalPreview> {
-    let (session, search) = load_opencode_session_info(path).ok().flatten()?;
-    Some(ExternalPreview {
-        messages: session.messages_preview,
-        search,
-    })
 }
 
 /// Preview plus the metadata the stub pass could not see: the model and
