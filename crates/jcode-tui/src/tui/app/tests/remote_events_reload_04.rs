@@ -1401,6 +1401,12 @@ fn test_info_widget_local_direct_api_runtime_shows_cost_based_usage() {
 
     for (runtime_provider, provider_name, model, expected_auth) in cases {
         crate::env::set_var("JCODE_RUNTIME_PROVIDER", runtime_provider);
+        // The transport-state marker is the strongest override in
+        // `OpenRouterTransportState::from_current_env`: a lock-free test (or
+        // one of their leaked login threads) can set it while this test holds
+        // the env lock, flipping the openai-compatible cases to OpenRouter.
+        // Re-clear it per case, like ALLOW_NO_AUTH below.
+        crate::env::remove_var("JCODE_OPENROUTER_TRANSPORT_STATE");
         crate::env::remove_var("JCODE_OPENROUTER_ALLOW_NO_AUTH");
         crate::auth::AuthStatus::invalidate_cache();
 
@@ -1432,6 +1438,7 @@ fn test_info_widget_local_direct_api_runtime_shows_cost_based_usage() {
     }
 
     crate::env::set_var("JCODE_RUNTIME_PROVIDER", "jcode");
+    crate::env::remove_var("JCODE_OPENROUTER_TRANSPORT_STATE");
     crate::env::remove_var("JCODE_OPENROUTER_ALLOW_NO_AUTH");
     let mut app = create_named_provider_test_app("openrouter", "subscription-model");
     app.streaming.streaming_input_tokens = 1_000;
@@ -1449,6 +1456,7 @@ fn test_info_widget_local_direct_api_runtime_shows_cost_based_usage() {
     assert!(data.usage_info.is_none());
 
     crate::env::set_var("JCODE_RUNTIME_PROVIDER", "openai-compatible");
+    crate::env::remove_var("JCODE_OPENROUTER_TRANSPORT_STATE");
     crate::env::set_var("JCODE_OPENROUTER_ALLOW_NO_AUTH", "1");
     let mut app = create_named_provider_test_app("openrouter", "local-model");
     app.streaming.streaming_input_tokens = 1_000;
