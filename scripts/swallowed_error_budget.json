@@ -1,9 +1,9 @@
 {
-  "total": 3835,
+  "total": 3883,
   "totals_by_pattern": {
-    "dot_ok": 1617,
-    "let_underscore": 1275,
-    "unwrap_or_default": 943
+    "dot_ok": 1642,
+    "let_underscore": 1288,
+    "unwrap_or_default": 953
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -948,7 +948,7 @@
     },
     "crates/jcode-base/src/config/env_overrides.rs": {
       "dot_ok": 1,
-      "let_underscore": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/copilot_usage.rs": {
@@ -1179,7 +1179,7 @@
     "crates/jcode-base/src/provider/mod.rs": {
       "dot_ok": 3,
       "let_underscore": 1,
-      "unwrap_or_default": 15
+      "unwrap_or_default": 17
     },
     "crates/jcode-base/src/provider/model_catalog_service.rs": {
       "dot_ok": 7,
@@ -1631,10 +1631,15 @@
       "let_underscore": 0,
       "unwrap_or_default": 2
     },
-    "crates/jcode-provider-anthropic-runtime/src/lib.rs": {
-      "dot_ok": 12,
-      "let_underscore": 3,
+    "crates/jcode-provider-anthropic-runtime/src/catalog.rs": {
+      "dot_ok": 2,
+      "let_underscore": 0,
       "unwrap_or_default": 0
+    },
+    "crates/jcode-provider-anthropic-runtime/src/lib.rs": {
+      "dot_ok": 16,
+      "let_underscore": 3,
+      "unwrap_or_default": 1
     },
     "crates/jcode-provider-anthropic-runtime/src/lib_stream_retries.rs": {
       "dot_ok": 0,
@@ -1720,6 +1725,11 @@
       "dot_ok": 2,
       "let_underscore": 0,
       "unwrap_or_default": 0
+    },
+    "crates/jcode-provider-cursor-acp-runtime/src/lib.rs": {
+      "dot_ok": 17,
+      "let_underscore": 7,
+      "unwrap_or_default": 7
     },
     "crates/jcode-provider-cursor-runtime/src/agent_transport.rs": {
       "dot_ok": 5,
@@ -1844,6 +1854,11 @@
     "crates/jcode-provider-openrouter-runtime/src/models_catalog_parse.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-provider-openrouter-runtime/src/ollama_context.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-openrouter-runtime/src/opencode_go_responses.rs": {
@@ -3143,7 +3158,7 @@
     },
     "src/cli/commands.rs": {
       "dot_ok": 9,
-      "let_underscore": 1,
+      "let_underscore": 5,
       "unwrap_or_default": 5
     },
     "src/cli/commands/menubar.rs": {
