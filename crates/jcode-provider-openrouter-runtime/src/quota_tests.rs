@@ -106,6 +106,7 @@ async fn mock_chat(
                 pin,
                 "test/model".into(),
                 false,
+                "openrouter::test-scope".to_string(),
             )
             .await;
         }
