@@ -53,6 +53,8 @@ struct Job {
     accepted: Option<Accepted>,
 }
 
+/// One-shot sync result, never stored in bulk.
+#[allow(clippy::large_enum_variant)]
 enum Outcome {
     Uploaded {
         transcript: Option<(SessionProgress, Option<journal::Cursor>)>,
