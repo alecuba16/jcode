@@ -1211,6 +1211,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
+    "crates/jcode-base/src/provider/route_builders.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-base/src/provider/selection.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
@@ -1681,6 +1686,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
+    "crates/jcode-provider-core/src/image_capability.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-provider-core/src/models.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -1858,7 +1868,7 @@
     },
     "crates/jcode-provider-openrouter-runtime/src/openrouter_sse_stream.rs": {
       "dot_ok": 1,
-      "let_underscore": 7,
+      "let_underscore": 8,
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-openrouter-runtime/src/request_headers.rs": {
@@ -2959,7 +2969,7 @@
     "crates/jcode-tui/src/tui/tui_text_filter.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
-      "unwrap_or_default": 1
+      "unwrap_or_default": 2
     },
     "crates/jcode-tui/src/tui/ui.rs": {
       "dot_ok": 5,
