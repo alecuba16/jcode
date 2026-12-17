@@ -2858,9 +2858,7 @@ impl Provider for MultiProvider {
             None
         };
         mark("openai", &mut laps);
-        let copilot_api = self
-            .copilot_provider()
-            .map(fork_shared_model_runtime);
+        let copilot_api = self.copilot_provider().map(fork_shared_model_runtime);
         let antigravity_provider = self
             .antigravity
             .read()
