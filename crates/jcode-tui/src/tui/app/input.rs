@@ -15,6 +15,8 @@ mod word_boundaries;
 #[path = "input/shell_commands.rs"]
 mod shell_commands;
 use shell_commands::*;
+mod paste;
+pub(super) use paste::handle_text_paste;
 #[path = "input_key_dispatch.rs"]
 mod key_dispatch;
 
@@ -449,34 +451,6 @@ pub(super) fn parse_dropped_paths(text: &str) -> Option<Vec<PathBuf>> {
             path.is_file().then_some(path)
         })
         .collect()
-}
-
-pub(super) fn handle_text_paste(app: &mut App, text: String) {
-    if app.pending_login.is_none()
-        && app.input.trim().is_empty()
-        && let Some(warning) = crate::provider_catalog::chat_key_warning(&text)
-    {
-        app.reject_chat_key(warning);
-        return;
-    }
-    crate::logging::info(&format!(
-        "Text paste: {} chars, {} lines",
-        text.len(),
-        text.lines().count()
-    ));
-
-    let line_count = text.lines().count().max(1);
-    if line_count < 5 {
-        insert_input_text(app, &text);
-        return;
-    }
-    if expand_matching_paste(app, &text) {
-        return;
-    }
-
-    let placeholder = paste_placeholder(&text);
-    app.pasted_contents.push(text);
-    insert_input_text(app, &placeholder);
 }
 
 fn expand_matching_paste(app: &mut App, text: &str) -> bool {

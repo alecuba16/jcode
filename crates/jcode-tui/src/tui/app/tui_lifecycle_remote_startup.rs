@@ -180,6 +180,174 @@ impl App {
 }
 
 impl App {
+    pub(in crate::tui::app) async fn begin_remote_send(
+        &mut self,
+        remote: &mut crate::tui::backend::RemoteConnection,
+        content: String,
+        images: Vec<(String, String)>,
+        is_system: bool,
+    ) -> super::super::Result<u64> {
+        super::remote::begin_remote_send(self, remote, content, images, is_system, None, false, 0)
+            .await
+    }
+
+    /// Hold a remote turn until network recovery or its retry budget is spent.
+    pub(in crate::tui::app) fn schedule_pending_remote_network_wait_with_force(
+        &mut self,
+        reason: &str,
+        force: bool,
+    ) -> bool {
+        let Some(pending) = self.rate_limit_pending_message.as_mut() else {
+            self.log_recovery_event(
+                crate::logging::LogLevel::Warn,
+                "RECOVERY_NETWORK_WAIT_SKIPPED",
+                "no_pending_turn",
+            );
+            return false;
+        };
+        if force {
+            if pending.retry_attempts >= Self::AUTO_RETRY_MAX_ATTEMPTS {
+                self.log_recovery_event(
+                    crate::logging::LogLevel::Warn,
+                    "RECOVERY_NETWORK_WAIT_STOPPED",
+                    "retry_budget_exhausted",
+                );
+                return false;
+            }
+            pending.retry_attempts = pending.retry_attempts.saturating_add(1);
+        }
+        if !pending.auto_retry {
+            if force {
+                pending.auto_retry = true;
+            } else {
+                self.log_recovery_event(
+                    crate::logging::LogLevel::Info,
+                    "RECOVERY_NETWORK_WAIT_SKIPPED",
+                    "auto_retry_disabled",
+                );
+                return false;
+            }
+        }
+        let plan = crate::network_retry::wait_plan();
+        let retry_at =
+            Instant::now() + Duration::from_secs(5 * u64::from(pending.retry_attempts.max(1)));
+        pending.retry_at = Some(retry_at);
+        self.rate_limit_reset = Some(retry_at);
+        self.status = ProcessingStatus::WaitingForNetwork {
+            listener: plan.listener_summary.clone(),
+        };
+        self.status_detail = Some("offline; waiting for network before retry".to_string());
+        self.log_recovery_event(
+            crate::logging::LogLevel::Info,
+            "RECOVERY_NETWORK_WAIT_ARMED",
+            if force {
+                "provider_network_failure"
+            } else {
+                "offline_probe"
+            },
+        );
+        let content = format!(
+            "📡 Network appears offline - waiting to retry automatically. {} - {}",
+            plan.listener_summary,
+            reason.trim().trim_end_matches('.')
+        );
+        if let Some(idx) = self.display_messages.iter().rposition(|message| {
+            message.role == "system"
+                && (message.title.as_deref() == Some("Connection")
+                    || message.content.starts_with("📡 Network appears offline"))
+        }) {
+            self.replace_display_message_title_and_content(
+                idx,
+                Some("Connection".to_string()),
+                content,
+            );
+        } else {
+            self.push_display_message(DisplayMessage {
+                role: "system".to_string(),
+                content,
+                tool_calls: Vec::new(),
+                duration_secs: None,
+                title: Some("Connection".to_string()),
+                tool_data: None,
+            });
+        }
+        true
+    }
+
+    pub(in crate::tui::app) fn clear_pending_remote_retry(&mut self) {
+        self.rate_limit_pending_message = None;
+        self.rate_limit_reset = None;
+    }
+
+    /// Stop automatic resumption when a held turn exhausts its retry budget.
+    pub(in crate::tui::app) fn pause_exhausted_auto_resume(
+        &mut self,
+        message: String,
+        notice: &str,
+    ) {
+        self.log_recovery_event(
+            crate::logging::LogLevel::Warn,
+            "RECOVERY_AUTO_RESUME_STOPPED",
+            "retry_budget_exhausted",
+        );
+        self.restore_terminal_remote_retry_input();
+        self.clear_pending_remote_retry();
+        super::super::commands::disable_auto_poke(self);
+        self.overnight_auto_poke = None;
+        self.push_display_message(DisplayMessage::system(format!("🛑 {message}")));
+        self.set_status_notice(notice);
+    }
+
+    /// Track consecutive credential failures and report when automatic retries must stop.
+    pub(in crate::tui::app) fn note_error_for_credential_breaker(&mut self, message: &str) -> bool {
+        if crate::provider::error_looks_like_credential_failure(message) {
+            self.consecutive_credential_failures =
+                self.consecutive_credential_failures.saturating_add(1);
+            self.consecutive_credential_failures >= Self::CREDENTIAL_FAILURE_BREAKER_THRESHOLD
+        } else {
+            self.consecutive_credential_failures = 0;
+            false
+        }
+    }
+
+    pub(in crate::tui::app) fn reset_credential_failure_breaker(&mut self) {
+        self.consecutive_credential_failures = 0;
+    }
+
+    /// Stop every automatic resend path after repeated credential failures.
+    pub(in crate::tui::app) fn trip_credential_failure_breaker(&mut self, message: &str) {
+        self.log_recovery_event(
+            crate::logging::LogLevel::Warn,
+            "RECOVERY_CREDENTIAL_BREAKER_STOPPED",
+            "repeated_auth_failure",
+        );
+        let failures = self.consecutive_credential_failures;
+        self.restore_terminal_remote_retry_input();
+        self.clear_pending_remote_retry();
+        let cleared_pokes = if self.auto_poke_incomplete_todos {
+            super::super::commands::disable_auto_poke(self)
+        } else {
+            0
+        };
+        self.overnight_auto_poke = None;
+        let reason = crate::auth::login_diagnostics::classify_auth_failure_message(message);
+        let provider = self.provider_name().to_string();
+        crate::telemetry::record_auth_failed_reason(&provider, "session", reason.label());
+        self.push_display_message(DisplayMessage::error(format!(
+            "🛑 Stopped automatic retries: {failures} consecutive credential/auth failures. \
+             The current login or API key for {provider} is not working, so resending the same \
+             request cannot succeed.{} Run /login to re-authenticate (or /model to switch to a \
+             working route), then send again.",
+            if cleared_pokes == 0 {
+                String::new()
+            } else {
+                format!(" Cleared {cleared_pokes} queued auto-poke follow-up(s).")
+            }
+        )));
+        self.set_status_notice("Stopped: repeated auth failures");
+        self.consecutive_credential_failures = 0;
+    }
+
     pub(in super::super) fn schedule_pending_remote_retry_with_limit(
         &mut self,
         reason: &str,
