@@ -151,7 +151,9 @@ fn project(todos: &[TodoItem], source_bytes: usize) -> (Option<Box<RawValue>>, O
         let mut rows = Vec::new();
         let mut units = 2;
         for item in &selected {
-            let row = to_raw_value(&compact(item, scale)).expect("serializable todo");
+            let Ok(row) = to_raw_value(&compact(item, scale)) else {
+                return (None, Some(progress));
+            };
             units += row.get().encode_utf16().count() + usize::from(!rows.is_empty());
             if units > MAX_JSON_UNITS {
                 break;
@@ -162,7 +164,7 @@ fn project(todos: &[TodoItem], source_bytes: usize) -> (Option<Box<RawValue>>, O
             return (to_raw_value(&rows).ok(), Some(progress));
         }
     }
-    unreachable!()
+    (None, Some(progress))
 }
 
 // Cache only bounded projections, never task state. Include both sidecars and
