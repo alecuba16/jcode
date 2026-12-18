@@ -3,7 +3,7 @@ use super::*;
 const CLAUDE_BOOTSTRAP_REFRESH_MARGIN_MS: i64 = 300_000;
 const CLAUDE_BOOTSTRAP_REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn claude_bootstrap_refresh_needed(expires: i64, refresh: &str, now_ms: i64) -> bool {
+pub(super) fn claude_bootstrap_refresh_needed(expires: i64, refresh: &str, now_ms: i64) -> bool {
     expires <= now_ms.saturating_add(CLAUDE_BOOTSTRAP_REFRESH_MARGIN_MS)
         && !refresh.trim().is_empty()
 }
@@ -72,7 +72,7 @@ async fn refresh_local_claude_accounts() {
     .await;
 }
 
-async fn refresh_bootstrap_accounts<A, F, Fut>(
+pub(super) async fn refresh_bootstrap_accounts<A, F, Fut>(
     accounts: impl IntoIterator<Item = A>,
     timeout: Duration,
     refresh: F,

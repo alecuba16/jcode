@@ -6,10 +6,10 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-struct PhraseSink<'a> {
-    phrase: &'a PhraseQuery,
-    best: usize,
-    cancel: &'a AtomicBool,
+pub(super) struct PhraseSink<'a> {
+    pub(super) phrase: &'a PhraseQuery,
+    pub(super) best: usize,
+    pub(super) cancel: &'a AtomicBool,
 }
 
 impl source::Sink for PhraseSink<'_> {

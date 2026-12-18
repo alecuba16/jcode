@@ -1,9 +1,9 @@
 {
-  "total": 3852,
+  "total": 3860,
   "totals_by_pattern": {
-    "dot_ok": 1615,
-    "let_underscore": 1293,
-    "unwrap_or_default": 944
+    "dot_ok": 1617,
+    "let_underscore": 1295,
+    "unwrap_or_default": 948
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -176,6 +176,11 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
+    "crates/jcode-app-core/src/server/client_account_retry.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
+      "unwrap_or_default": 2
+    },
     "crates/jcode-app-core/src/server/client_actions.rs": {
       "dot_ok": 2,
       "let_underscore": 48,
@@ -218,7 +223,7 @@
     },
     "crates/jcode-app-core/src/server/client_processing.rs": {
       "dot_ok": 0,
-      "let_underscore": 20,
+      "let_underscore": 21,
       "unwrap_or_default": 1
     },
     "crates/jcode-app-core/src/server/client_session.rs": {
@@ -1451,6 +1456,11 @@
       "let_underscore": 7,
       "unwrap_or_default": 2
     },
+    "crates/jcode-build-support/src/selfdev_release.rs": {
+      "dot_ok": 2,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
+    },
     "crates/jcode-build-support/src/source_state.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -1765,6 +1775,11 @@
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 2
+    },
+    "crates/jcode-provider-metadata/src/api_key_detect.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
     },
     "crates/jcode-provider-metadata/src/lib.rs": {
       "dot_ok": 1,

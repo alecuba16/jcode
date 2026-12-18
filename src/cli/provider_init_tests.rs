@@ -960,132 +960,6 @@ id = "llama3.1:8b"
     crate::config::invalidate_config_cache();
 }
 
-#[tokio::test]
-#[expect(
-    clippy::await_holding_lock,
-    reason = "test env locks intentionally stay held across provider init to isolate process-global auth env"
-)]
-async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_blocking() {
-    let _guard = lock_env();
-    let _env_guard = crate::storage::lock_test_env();
-    let dir = TempDir::new().expect("temp dir");
-    let saved: Vec<(String, Option<String>)> = [
-        "JCODE_HOME",
-        "JCODE_NON_INTERACTIVE",
-        "JCODE_DEFERRED_AUTH_BOOTSTRAP",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "GITHUB_TOKEN",
-        "GEMINI_API_KEY",
-        "CURSOR_API_KEY",
-        "JCODE_RUNTIME_PROVIDER",
-        "JCODE_ACTIVE_PROVIDER",
-        "JCODE_INITIAL_PROVIDER_EXPLICIT",
-    ]
-    .iter()
-    .map(|k| (k.to_string(), jcode_env::var(k).ok()))
-    .collect();
-
-    crate::env::set_var("JCODE_HOME", dir.path());
-    crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
-    for key in [
-        "JCODE_DEFERRED_AUTH_BOOTSTRAP",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "GITHUB_TOKEN",
-        "GEMINI_API_KEY",
-        "CURSOR_API_KEY",
-        "JCODE_ACTIVE_PROVIDER",
-        "JCODE_INITIAL_PROVIDER_EXPLICIT",
-    ] {
-        crate::env::remove_var(key);
-    }
-
-    let opencode_path = crate::auth::claude::ExternalClaudeAuthSource::OpenCode
-        .path()
-        .expect("opencode path");
-    std::fs::create_dir_all(opencode_path.parent().expect("opencode parent"))
-        .expect("create opencode dir");
-    std::fs::write(
-        &opencode_path,
-        serde_json::json!({
-            "anthropic": {
-                "access": "oc_acc",
-                "refresh": "oc_ref",
-                "expires": chrono::Utc::now().timestamp_millis() + 60_000
-            }
-        })
-        .to_string(),
-    )
-    .expect("write opencode auth");
-
-    let result = init_provider_for_validation(&ProviderChoice::Auto, None).await;
-    let err = match result {
-        Ok(provider) => panic!(
-            "auto init should still fail without trusted/direct credentials, got provider {}",
-            provider.name()
-        ),
-        Err(err) => err,
-    };
-    let message = err.to_string();
-    assert!(
-        message.contains("No credentials configured") && message.contains("jcode login"),
-        "unexpected error: {message}"
-    );
-    assert!(
-        !message.contains("will not read them without confirmation"),
-        "auto mode should skip untrusted external auth, not fail with the consent prompt error: {message}"
-    );
-
-    // Production `serve` must bind before Desktop can sign in, without a
-    // launcher-specific deferred-auth environment variable.
-    let daemon_provider = init_provider_for_serve(&ProviderChoice::Auto, None)
-        .await
-        .expect("credential-free daemon should support onboarding");
-    let request_error = match daemon_provider.complete(&[], &[], "test", None).await {
-        Ok(_) => panic!("model work must not succeed without credentials"),
-        Err(err) => err.to_string(),
-    };
-    assert!(
-        request_error.contains("No model provider configured"),
-        "{request_error}"
-    );
-    assert!(
-        request_error.contains("/login") && request_error.contains("/model"),
-        "{request_error}"
-    );
-
-    // Serve opts in locally, rather than leaking a process-wide exemption.
-    assert!(jcode_env::var_os("JCODE_DEFERRED_AUTH_BOOTSTRAP").is_none());
-    assert!(init_provider(&ProviderChoice::Auto, None).await.is_err());
-
-    // A serverless `run` worker doesn't open an interactive login prompt.
-    // Without the daemon's deferred-auth flag it must still explain how to start.
-    crate::env::remove_var("JCODE_NON_INTERACTIVE");
-    let Err(error) =
-        init_provider_with_model_policy(&ProviderChoice::Auto, None, false, false, false, true)
-            .await
-    else {
-        panic!("headless worker must not import an untrusted login");
-    };
-    let message = error.to_string();
-    assert!(
-        message.contains("jcode login") && message.contains("/login"),
-        "{message}"
-    );
-    assert!(!message.contains("validation"));
-
-    for (key, value) in saved {
-        if let Some(value) = value {
-            crate::env::set_var(&key, value);
-        } else {
-            crate::env::remove_var(&key);
-        }
-    }
-}
-
 #[test]
 fn pending_external_auth_review_candidates_include_shared_and_legacy_sources() {
     let _guard = lock_env();
@@ -1170,3 +1044,6 @@ fn env_model_for_choice_only_targets_openrouter_slot_runtimes() {
 
 #[path = "provider_init_serverless_tests.rs"]
 mod provider_init_serverless_tests;
+
+#[path = "provider_init_noninteractive_tests.rs"]
+mod provider_init_noninteractive_tests;

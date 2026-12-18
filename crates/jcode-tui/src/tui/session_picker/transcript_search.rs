@@ -22,7 +22,7 @@ use std::time::Instant;
 #[path = "transcript_search_phrase_stream.rs"]
 mod phrase_stream;
 mod text_cache;
-use phrase_stream::stream_file;
+use phrase_stream::{PhraseSink, stream_file};
 mod word_scores;
 use word_scores::WordScores;
 pub(super) mod source;

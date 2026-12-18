@@ -4,6 +4,8 @@ use super::*;
 use anyhow::{Context, bail};
 mod error_handling;
 pub use error_handling::VaultRouteError;
+#[cfg(test)]
+use error_handling::upstream_failure_status;
 use error_handling::{client_error_body, execution_failure, missing_worker_login};
 
 #[cfg(test)]

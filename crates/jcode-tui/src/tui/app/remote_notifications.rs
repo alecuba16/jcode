@@ -5,6 +5,22 @@ pub(super) use presentation::file_activity_stack_message;
 use presentation::present_swarm_notification_inner;
 pub(super) use presentation::swarm_delivery_display_message;
 
+pub(super) fn prepare_remote_wake_display(
+    display_role: Option<String>,
+    content: &str,
+) -> (String, Option<crate::tui::DisplayMessage>) {
+    let role = display_role.unwrap_or_else(|| {
+        crate::message::legacy_display_role(content)
+            .map_or("user", |role| role.as_str())
+            .to_owned()
+    });
+    let swarm = match role.as_str() {
+        "user" | "system" | "background_task" => swarm_delivery_display_message(content),
+        _ => None,
+    };
+    (role, swarm)
+}
+
 use crate::tui::ui::capitalize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,6 +847,18 @@ mod tests {
 
         assert!(super::swarm_delivery_display_message("DM from my boss: please review").is_none());
         assert!(super::swarm_delivery_display_message("hello there").is_none());
+    }
+
+    #[test]
+    fn remote_wake_renders_swarm_delivery_with_user_provider_role() {
+        let (role, message) =
+            super::prepare_remote_wake_display(Some("user".to_owned()), "DM from fox: hello");
+        assert_eq!(role, "user");
+        assert_eq!(message.expect("swarm delivery").role, "swarm");
+
+        let (_, message) =
+            super::prepare_remote_wake_display(Some("assistant".to_owned()), "DM from fox: hello");
+        assert!(message.is_none());
     }
 
     #[test]

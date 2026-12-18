@@ -1,7 +1,10 @@
 use super::*;
 
 impl App {
-    pub(super) fn handle_usage_report(&mut self, results: Vec<crate::usage::ProviderUsage>) {
+    pub(in crate::tui::app) fn handle_usage_report(
+        &mut self,
+        results: Vec<crate::usage::ProviderUsage>,
+    ) {
         self.usage_report_refreshing = false;
         crate::tui::ui::prepare::invalidate_header_prep_cache();
         if self.update_reset_usage_card(&results) {
@@ -18,7 +21,7 @@ impl App {
         }
     }
 
-    pub(super) fn handle_usage_report_progress(
+    pub(in crate::tui::app) fn handle_usage_report_progress(
         &mut self,
         progress: crate::usage::ProviderUsageProgress,
     ) {
@@ -56,7 +59,7 @@ impl App {
         }
     }
 
-    pub(super) fn push_usage_loading_card(&mut self) {
+    pub(in crate::tui::app) fn push_usage_loading_card(&mut self) {
         self.clear_usage_transient_ui();
         if self.usage_reset.display_source_key.is_some() {
             self.push_display_message(DisplayMessage::usage(

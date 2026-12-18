@@ -1,7 +1,6 @@
 // Turn error classification and safe client-facing summaries.
 
 use super::HOSTED_NO_REPLAY;
-use anyhow::Context;
 
 /// Local route preconditions are distinct from upstream provider errors. These
 /// messages also cross the agent's string-only error boundary and older relays
@@ -16,7 +15,7 @@ pub enum VaultRouteError {
 }
 
 impl VaultRouteError {
-    fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::Missing => "selected serverless account is not in the uploaded vault",
             Self::Exhausted => "selected serverless account has exhausted its usage quota",
@@ -118,7 +117,7 @@ pub(super) fn execution_failure(
 /// HTTP status for a failed turn execution. Upstream rate-limit and quota
 /// failures surface as 429 so clients classify them as rate limits and fail
 /// over, instead of a generic 502 that only restores the prompt.
-fn upstream_failure_status(error: &anyhow::Error) -> &'static str {
+pub(super) fn upstream_failure_status(error: &anyhow::Error) -> &'static str {
     let detail = format!("{error:#}").to_ascii_lowercase();
     if jcode_provider_core::recovery::turn_stop(&detail).is_some() {
         return "502 Bad Gateway";
