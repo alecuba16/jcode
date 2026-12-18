@@ -562,7 +562,10 @@ impl crate::provider::Provider for ServerlessGatewayProvider {
                     routing_catalog::reconcile_openai_default(&mut selection, first_turn).await;
                     if context.allow_account_failover
                         && !mobile_relay::read_only()
-                        && routing_catalog::restrict_model_denials(&mut selection, &Self::vault_provider_keys())
+                        && routing_catalog::restrict_model_denials(
+                            &mut selection,
+                            &Self::vault_provider_keys(),
+                        )
                     {
                         context.allow_account_failover = false;
                     }
@@ -990,101 +993,9 @@ fn build_client(gateway_url: &str, deadline: Option<Duration>) -> Result<reqwest
 // Refresh before taking the upload snapshot, including inactive saved accounts.
 // The high-level OAuth API serializes per account, reloads rotated tokens under
 // its lock, guards permanent rejections, and persists successful refreshes.
-const CLAUDE_BOOTSTRAP_REFRESH_MARGIN_MS: i64 = 300_000;
-const CLAUDE_BOOTSTRAP_REFRESH_TIMEOUT: Duration = Duration::from_secs(20);
-
-fn claude_bootstrap_refresh_needed(expires: i64, refresh: &str, now_ms: i64) -> bool {
-    expires <= now_ms.saturating_add(CLAUDE_BOOTSTRAP_REFRESH_MARGIN_MS)
-        && !refresh.trim().is_empty()
-}
-
-async fn refresh_local_oauth_accounts() {
-    futures::join!(
-        refresh_local_claude_accounts(),
-        refresh_local_openai_accounts()
-    );
-}
-
-async fn refresh_local_openai_accounts() {
-    if provider_hidden("openai", &crate::config::config().provider.hidden_providers) {
-        return;
-    }
-    let Ok(accounts) = crate::auth::codex::list_accounts() else {
-        return;
-    };
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let candidates = accounts.into_iter().filter(|account| {
-        claude_bootstrap_refresh_needed(
-            account.expires_at.unwrap_or(0),
-            &account.refresh_token,
-            now_ms,
-        )
-    });
-    refresh_bootstrap_accounts(
-        candidates,
-        CLAUDE_BOOTSTRAP_REFRESH_TIMEOUT,
-        |account| async move {
-            crate::auth::oauth::refresh_openai_tokens_for_account(
-                &account.refresh_token,
-                &account.label,
-            )
-            .await
-            .map(|_| ())
-        },
-    )
-    .await;
-}
-
-async fn refresh_local_claude_accounts() {
-    // Hidden credentials must not trigger network activity either.
-    if provider_hidden(
-        "anthropic",
-        &crate::config::config().provider.hidden_providers,
-    ) {
-        return;
-    }
-    let Ok(accounts) = crate::auth::claude::list_accounts() else {
-        return;
-    };
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let candidates = accounts.into_iter().filter(|account| {
-        claude_bootstrap_refresh_needed(account.expires, &account.refresh, now_ms)
-    });
-    refresh_bootstrap_accounts(
-        candidates,
-        CLAUDE_BOOTSTRAP_REFRESH_TIMEOUT,
-        |account| async move {
-            crate::auth::oauth::refresh_claude_tokens_for_account(&account.refresh, &account.label)
-                .await
-                .map(|_| ())
-        },
-    )
-    .await;
-}
-
-async fn refresh_bootstrap_accounts<A, F, Fut>(
-    accounts: impl IntoIterator<Item = A>,
-    timeout: Duration,
-    refresh: F,
-) where
-    F: Fn(A) -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
-{
-    // Independent accounts refresh concurrently, so a slow or broken account
-    // cannot consume the startup budget for every other account. Failures never
-    // delete credentials: collection reloads all successful and still-live ones.
-    // Do not log OAuth errors, which can contain credential-bearing responses.
-    use futures::StreamExt;
-    futures::stream::iter(accounts)
-        .map(|account| tokio::time::timeout(timeout, refresh(account)))
-        .buffer_unordered(2)
-        .for_each(|_| async {})
-        .await;
-}
-
-fn oauth_upload_is_live(expires_at: Option<i64>, now_ms: i64) -> bool {
-    expires_at.is_none_or(|expires_at| expires_at > now_ms)
-}
+#[path = "serverless_client/bootstrap_oauth.rs"]
+mod bootstrap_oauth;
+use bootstrap_oauth::{oauth_upload_is_live, refresh_local_oauth_accounts};
 
 /// Collect the user's local BYOK provider keys from environment variables and
 /// saved local Jcode OAuth/auth files so they can be imported into the

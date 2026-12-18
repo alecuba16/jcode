@@ -103,42 +103,47 @@ pub(crate) fn receipts(id: &str) -> VecDeque<String> {
         .unwrap_or_default()
 }
 
-#[test]
-fn creation_evidence_survives_partial_journal_and_resets_on_rewrite() {
-    use crate::message::Role;
-    let mut chat = Session::create_with_id("commit-source".into(), None, None);
-    let call = |id, command| {
-        serde_json::from_value::<ContentBlock>(serde_json::json!({
-            "type": "tool_use", "id": id, "name": "bash", "input": {"command": command}
-        }))
-        .unwrap()
-    };
-    let result = |id: &str, hash: &str, error| ContentBlock::ToolResult {
-        tool_use_id: id.to_owned(),
-        content: format!("[main {hash}] Check title"),
-        is_error: Some(error),
-    };
-    chat.add_message(
-        Role::Assistant,
-        vec![
-            call("a", "git -C repo commit -m test"),
-            call("b", "git log"),
-            call("c", "git commit -m no"),
-        ],
-    );
-    observe(&chat, 1);
-    chat.messages.clear();
-    chat.add_message(
-        Role::User,
-        vec![
-            result("a", "aabbccd", false),
-            result("b", "ccccccc", false),
-            result("c", "ddddddd", true),
-        ],
-    );
-    observe(&chat, 2);
-    assert_eq!(receipts(&chat.id), ["aabbccd"]);
-    assert!(receipts("other-session").is_empty());
-    observe(&chat, 1);
-    assert!(receipts(&chat.id).is_empty());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creation_evidence_survives_partial_journal_and_resets_on_rewrite() {
+        use crate::message::Role;
+        let mut chat = Session::create_with_id("commit-source".into(), None, None);
+        let call = |id, command| {
+            serde_json::from_value::<ContentBlock>(serde_json::json!({
+                "type": "tool_use", "id": id, "name": "bash", "input": {"command": command}
+            }))
+            .unwrap()
+        };
+        let result = |id: &str, hash: &str, error| ContentBlock::ToolResult {
+            tool_use_id: id.to_owned(),
+            content: format!("[main {hash}] Check title"),
+            is_error: Some(error),
+        };
+        chat.add_message(
+            Role::Assistant,
+            vec![
+                call("a", "git -C repo commit -m test"),
+                call("b", "git log"),
+                call("c", "git commit -m no"),
+            ],
+        );
+        observe(&chat, 1);
+        chat.messages.clear();
+        chat.add_message(
+            Role::User,
+            vec![
+                result("a", "aabbccd", false),
+                result("b", "ccccccc", false),
+                result("c", "ddddddd", true),
+            ],
+        );
+        observe(&chat, 2);
+        assert_eq!(receipts(&chat.id), ["aabbccd"]);
+        assert!(receipts("other-session").is_empty());
+        observe(&chat, 1);
+        assert!(receipts(&chat.id).is_empty());
+    }
 }

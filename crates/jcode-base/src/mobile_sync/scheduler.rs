@@ -54,14 +54,16 @@ struct Job {
 }
 
 enum Outcome {
-    Uploaded {
-        transcript: Option<(SessionProgress, Option<journal::Cursor>)>,
-        sidecars: Option<todo_payload::Sidecars>,
-    },
+    Uploaded(Box<Uploaded>),
     Skipped(Option<SessionProgress>),
     Failed(Option<Accepted>),
     LoadError,
     Disabled,
+}
+
+struct Uploaded {
+    transcript: Option<(SessionProgress, Option<journal::Cursor>)>,
+    sidecars: Option<todo_payload::Sidecars>,
 }
 
 struct Finished {
@@ -194,12 +196,12 @@ impl Job {
             }
             *sent += chunk.len();
         }
-        Outcome::Uploaded {
+        Outcome::Uploaded(Box::new(Uploaded {
             transcript: (!self.metadata_only).then_some((next, cursor)),
             // A long chunked upload still only ACKs the snapshot it sent,
             // not a newer sidecar written while the requests were in flight.
             sidecars: todos.sidecars,
-        }
+        }))
     }
 }
 
@@ -255,12 +257,12 @@ pub(super) async fn run(
                     running.remove(&id);
                     report.messages_uploaded += sent;
                     match outcome {
-                        Outcome::Uploaded { transcript, sidecars } => {
+                        Outcome::Uploaded(uploaded) => {
                             memory.failures.remove(&id);
-                            if let Some(sent) = sidecars {
+                            if let Some(sent) = uploaded.sidecars {
                                 memory.todos.remember(&id, sent);
                             }
-                            if let Some((progress, cursor)) = transcript {
+                            if let Some((progress, cursor)) = uploaded.transcript {
                                 memory.journals.remember(&id, cursor);
                                 updates.insert(id, progress);
                             }
