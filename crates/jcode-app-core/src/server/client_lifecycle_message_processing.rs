@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 
 /// Process a message and stream events (mpsc channel - per-client).
 #[cfg(test)]
-pub(super) async fn process_message_streaming_mpsc(
+pub(in crate::server) async fn process_message_streaming_mpsc(
     agent: Arc<Mutex<Agent>>,
     content: &str,
     images: Vec<(String, String)>,
