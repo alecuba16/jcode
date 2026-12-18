@@ -30,6 +30,7 @@ use jcode_base::provider_catalog::{
     openai_compatible_profile_id_for_api_base, openai_compatible_profile_static_context_limits,
     openai_compatible_profile_static_models, openai_compatible_profiles,
     resolve_openai_compatible_profile, resolved_provider_http_header_overrides,
+    resolved_provider_random_header_candidates,
 };
 use jcode_message_types::{CacheControl, ContentBlock, Message, Role, StreamEvent, ToolDefinition};
 use jcode_provider_core::{EventStream, Provider};
@@ -41,8 +42,7 @@ pub use jcode_provider_openrouter::{
 use jcode_provider_openrouter::{
     KIMI_FALLBACK_PROVIDERS, ModelCatalogRefreshState, ModelsCache, ParsedProvider, PinSource,
     ProviderPin, current_unix_secs, known_providers, load_endpoints_disk_cache, parse_model_spec,
-    save_disk_cache_with_source, save_disk_cache_with_source_for_namespace_with_headers,
-    save_endpoints_disk_cache,
+    save_disk_cache_with_source_for_namespace_with_headers, save_endpoints_disk_cache,
 };
 use models_catalog_parse::parse_openai_compatible_models_response;
 use reqwest::Client;
@@ -676,6 +676,22 @@ pub fn maybe_schedule_openai_compatible_profile_catalog_refresh(
         })
     };
 
+    let cfg = jcode_base::config::config();
+    let profile_cfg = (!builtin_endpoint)
+        .then(|| cfg.providers.get(&resolved.id))
+        .flatten();
+    let source_label = if builtin_endpoint {
+        "[provider]"
+    } else {
+        resolved.id.as_str()
+    };
+    let (random_candidates, rotation) = resolved_openrouter_random_headers_or_log(
+        &cfg.provider,
+        profile_cfg,
+        Some(&resolved.id),
+        &api_base,
+        source_label,
+    );
     let profile_id = resolved.id.clone();
     let display_name = resolved.display_name.clone();
     let previous_fingerprint =
@@ -689,6 +705,8 @@ pub fn maybe_schedule_openai_compatible_profile_catalog_refresh(
             api_base,
             auth,
             headers,
+            random_candidates,
+            rotation,
             models_cache,
             Some(profile_id.clone()),
         )
@@ -793,6 +811,13 @@ pub fn maybe_schedule_standard_openrouter_catalog_refresh(context: &'static str)
             .unwrap_or_default();
     handle.spawn(async move {
         let models_cache = Arc::new(RwLock::new(ModelsCache::default()));
+        let (random_candidates, rotation) = resolved_openrouter_random_headers_or_log(
+            &jcode_base::config::config().provider,
+            None,
+            None,
+            &api_base,
+            "openrouter",
+        );
         let result = fetch_models_from_api(
             jcode_provider_core::shared_http_client(),
             api_base,
@@ -803,6 +828,8 @@ pub fn maybe_schedule_standard_openrouter_catalog_refresh(context: &'static str)
                 &jcode_base::config::config().provider,
                 "openrouter",
             ),
+            random_candidates,
+            rotation,
             models_cache,
             Some(namespace.to_string()),
         )
@@ -914,9 +941,29 @@ pub struct OpenRouterProvider {
     /// `[provider]` config with the active named profile (profile wins per
     /// header name).
     http_header_overrides: HeaderMap,
+    /// Config-driven random header candidates; one value per name is picked
+    /// per request (rotated per `random_headers_rotation_requests`), winning
+    /// over same-named static overrides. Arc'd: the map can be large and is
+    /// shared across spawns, never deep-cloned per request.
+    random_header_candidates: Arc<std::collections::BTreeMap<String, Vec<String>>>,
+    /// Shared rotation state so all requests to this profile count against
+    /// the same window, including background refreshes and retries.
+    random_header_rotation: Arc<Mutex<jcode_base::provider_catalog::RandomHeaderRotation>>,
 }
 
 impl OpenRouterProvider {
+    fn effective_http_header_overrides(&self) -> HeaderMap {
+        let mut rotation = self
+            .random_header_rotation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        jcode_base::provider_catalog::effective_provider_http_header_overrides(
+            &self.http_header_overrides,
+            &self.random_header_candidates,
+            &mut rotation,
+        )
+    }
+
     /// Resolve a stored effort for request time: swarm sentinels go through
     /// the configured root effort, and when a per-model reasoning map exists
     /// the root must be one of its enabled rungs. A map that enables only
@@ -1897,6 +1944,14 @@ impl OpenRouterProvider {
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(ToString::to_string);
+        let (random_header_candidates, random_header_rotation) =
+            resolved_openrouter_random_headers(
+                &jcode_base::config::config().provider,
+                Some(profile),
+                Some(profile_name),
+                &api_base,
+                profile_name,
+            )?;
         let provider = Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(model.clone())),
@@ -1954,6 +2009,8 @@ impl OpenRouterProvider {
                 Some(profile),
                 profile_name,
             )?,
+            random_header_candidates,
+            random_header_rotation,
         };
         let initial_effort = if provider.supports_any_reasoning_effort() {
             provider.configured_effort_for_model()
@@ -2164,6 +2221,14 @@ impl OpenRouterProvider {
             new_start.elapsed().as_millis()
         ));
 
+        let (random_header_candidates, random_header_rotation) =
+            resolved_openrouter_random_headers(
+                &jcode_base::config::config().provider,
+                None,
+                profile_id.as_deref(),
+                &api_base,
+                "[provider]",
+            )?;
         Ok(Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(model.clone())),
@@ -2214,6 +2279,8 @@ impl OpenRouterProvider {
                 None,
                 "[provider]",
             )?,
+            random_header_candidates,
+            random_header_rotation,
         })
     }
 
@@ -2280,6 +2347,10 @@ impl OpenRouterProvider {
             // Grok build-subscription requests carry identity headers set by
             // the dedicated client defaults, so no config overrides apply.
             http_header_overrides: HeaderMap::new(),
+            random_header_candidates: Arc::new(std::collections::BTreeMap::new()),
+            random_header_rotation: Arc::new(Mutex::new(
+                jcode_base::provider_catalog::RandomHeaderRotation::default(),
+            )),
         }
     }
 
@@ -2303,6 +2374,14 @@ impl OpenRouterProvider {
         });
         auth()?;
 
+        let (random_header_candidates, random_header_rotation) =
+            resolved_openrouter_random_headers(
+                &jcode_base::config::config().provider,
+                None,
+                None,
+                DEFAULT_API_BASE,
+                "[provider]",
+            )?;
         Ok(Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(DEFAULT_MODEL.to_string())),
@@ -2342,6 +2421,8 @@ impl OpenRouterProvider {
                 None,
                 "[provider]",
             )?,
+            random_header_candidates,
+            random_header_rotation,
         })
     }
 
@@ -2522,6 +2603,8 @@ impl OpenRouterProvider {
         let endpoints_cache = Arc::clone(&self.endpoints_cache);
         let previous_fingerprint = self.cached_endpoints_fingerprint(model);
         let http_header_overrides = self.http_header_overrides.clone();
+        let random_header_candidates = Arc::clone(&self.random_header_candidates);
+        let random_header_rotation = Arc::clone(&self.random_header_rotation);
 
         handle.spawn(async move {
             let provider = OpenRouterProvider {
@@ -2557,6 +2640,8 @@ impl OpenRouterProvider {
                 endpoints_cache,
                 endpoint_refresh: Arc::clone(&refresh_state),
                 http_header_overrides,
+                random_header_candidates,
+                random_header_rotation,
             };
 
             match provider.fetch_endpoints(&model_name).await {
@@ -2619,12 +2704,16 @@ impl OpenRouterProvider {
         let previous_fingerprint = self.cached_model_catalog_fingerprint();
         let ns = self.foreground_cache_namespace();
         let http_header_overrides = self.http_header_overrides.clone();
+        let random_header_candidates = Arc::clone(&self.random_header_candidates);
+        let random_header_rotation = Arc::clone(&self.random_header_rotation);
         handle.spawn(async move {
             match fetch_models_from_api(
                 client,
                 api_base,
                 auth,
                 http_header_overrides,
+                random_header_candidates,
+                random_header_rotation,
                 models_cache,
                 ns,
             )
@@ -3134,6 +3223,8 @@ impl OpenRouterProvider {
             self.api_base.clone(),
             (self.auth)()?,
             self.http_header_overrides.clone(),
+            Arc::clone(&self.random_header_candidates),
+            Arc::clone(&self.random_header_rotation),
             Arc::clone(&self.models_cache),
             self.foreground_cache_namespace(),
         )
@@ -3151,6 +3242,8 @@ impl OpenRouterProvider {
             self.api_base.clone(),
             (self.auth)()?,
             self.http_header_overrides.clone(),
+            Arc::clone(&self.random_header_candidates),
+            Arc::clone(&self.random_header_rotation),
             Arc::clone(&self.models_cache),
             self.foreground_cache_namespace(),
         )
@@ -3193,7 +3286,7 @@ impl OpenRouterProvider {
             .await?
             // Config-driven overrides apply last so they win over any
             // same-named header jcode set earlier on the request.
-            .headers(self.http_header_overrides.clone())
+            .headers(self.effective_http_header_overrides())
             .send()
             .await
             .context("Failed to fetch endpoint data")?;
@@ -3250,7 +3343,7 @@ impl OpenRouterProvider {
             .await?
             // Config-driven overrides apply last so they win over any
             // same-named header jcode set earlier on the request.
-            .headers(self.http_header_overrides.clone())
+            .headers(self.effective_http_header_overrides())
             .send()
             .await
             .context("Failed to refresh endpoint data")?;

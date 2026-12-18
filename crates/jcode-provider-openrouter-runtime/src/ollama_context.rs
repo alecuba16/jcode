@@ -185,17 +185,32 @@ fn probe_or_log<T>(what: &str, result: Result<Option<T>>) -> Option<T> {
 /// endpoint. Ollama's OpenAI-compatible `/v1/models` omits `context_length`
 /// entirely, so without this every model would inherit a generic large default
 /// while the server silently truncates prompts to a far smaller window.
+///
+/// Native metadata probes are separate requests, so each draws from shared rotation.
+/// Reusing the catalog GET's pick would pin one header choice across all probes.
 pub(crate) async fn maybe_enrich(
     client: &Client,
     api_base: &str,
     profile_id: Option<&str>,
     http_header_overrides: &HeaderMap,
+    random_header_candidates: &std::collections::BTreeMap<String, Vec<String>>,
+    random_header_rotation: &std::sync::Arc<
+        std::sync::Mutex<jcode_base::provider_catalog::RandomHeaderRotation>,
+    >,
     models: &mut [ModelInfo],
 ) {
     if !is_ollama_api_base(api_base, profile_id) {
         return;
     }
-    enrich_ollama_context_lengths(client, api_base, http_header_overrides, models).await;
+    enrich_ollama_context_lengths(
+        client,
+        api_base,
+        http_header_overrides,
+        random_header_candidates,
+        random_header_rotation,
+        models,
+    )
+    .await;
 }
 
 /// Fill in `context_length` for Ollama models using the native API.
@@ -205,16 +220,43 @@ pub(crate) async fn maybe_enrich(
 /// model reports a much larger trained window, a one-line hint is logged so the
 /// user knows to raise `OLLAMA_CONTEXT_LENGTH` instead of assuming jcode lost
 /// the conversation.
+/// Pick one effective header set and advance the shared rotation.
+fn probe_headers(
+    http_header_overrides: &HeaderMap,
+    random_header_candidates: &std::collections::BTreeMap<String, Vec<String>>,
+    random_header_rotation: &std::sync::Arc<
+        std::sync::Mutex<jcode_base::provider_catalog::RandomHeaderRotation>,
+    >,
+) -> HeaderMap {
+    let mut rotation = random_header_rotation
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    jcode_base::provider_catalog::effective_provider_http_header_overrides(
+        http_header_overrides,
+        random_header_candidates,
+        &mut rotation,
+    )
+}
+
 async fn enrich_ollama_context_lengths(
     client: &Client,
     api_base: &str,
     http_header_overrides: &HeaderMap,
+    random_header_candidates: &std::collections::BTreeMap<String, Vec<String>>,
+    random_header_rotation: &std::sync::Arc<
+        std::sync::Mutex<jcode_base::provider_catalog::RandomHeaderRotation>,
+    >,
     models: &mut [ModelInfo],
 ) {
     let root = ollama_native_root(api_base);
+    let ps_headers = probe_headers(
+        http_header_overrides,
+        random_header_candidates,
+        random_header_rotation,
+    );
     let server_default = probe_or_log(
         "/api/ps",
-        fetch_server_default(client, &root, http_header_overrides).await,
+        fetch_server_default(client, &root, &ps_headers).await,
     );
 
     let mut trained_by_model: HashMap<String, Option<u64>> = HashMap::new();
@@ -222,9 +264,14 @@ async fn enrich_ollama_context_lengths(
         if trained_by_model.contains_key(&model.id) {
             continue;
         }
+        let show_headers = probe_headers(
+            http_header_overrides,
+            random_header_candidates,
+            random_header_rotation,
+        );
         let trained = probe_or_log(
             "/api/show",
-            fetch_trained_context(client, &root, &model.id, http_header_overrides).await,
+            fetch_trained_context(client, &root, &model.id, &show_headers).await,
         );
         trained_by_model.insert(model.id.clone(), trained);
     }
@@ -399,7 +446,23 @@ fn config_header_overrides_apply_to_native_ollama_probes() {
             created: None,
             input: Vec::new(),
         }];
-        maybe_enrich(&client, &api_base, Some("ollama"), &overrides, &mut models).await;
+        let random_candidates = std::collections::BTreeMap::from([(
+            "x-probe-tenant".to_string(),
+            vec!["probe-a".to_string(), "probe-b".to_string()],
+        )]);
+        let random_rotation = std::sync::Arc::new(std::sync::Mutex::new(
+            jcode_base::provider_catalog::RandomHeaderRotation::new(1),
+        ));
+        maybe_enrich(
+            &client,
+            &api_base,
+            Some("ollama"),
+            &overrides,
+            &random_candidates,
+            &random_rotation,
+            &mut models,
+        )
+        .await;
 
         let ps_request = rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -420,6 +483,21 @@ fn config_header_overrides_apply_to_native_ollama_probes() {
                 .any(|line| line.eq_ignore_ascii_case("user-agent: corp-agent/9.9")),
             "configured User-Agent missing on /api/ps:\n{ps_request}"
         );
+        let probe_header_value = |request: &str| {
+            request
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    name.eq_ignore_ascii_case("x-probe-tenant")
+                        .then(|| value.to_string())
+                })
+                .expect("random header on native probe")
+        };
+        let ps_probe_value = probe_header_value(&ps_request);
+        assert!(
+            ["probe-a", "probe-b"].contains(&ps_probe_value.as_str()),
+            "unexpected random header on /api/ps: {ps_probe_value}"
+        );
 
         let show_request = rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -433,6 +511,15 @@ fn config_header_overrides_apply_to_native_ollama_probes() {
                 .lines()
                 .any(|line| line == "x-tenant-id: tenant-42"),
             "config override missing on /api/show:\n{show_request}"
+        );
+        let show_probe_value = probe_header_value(&show_request);
+        assert!(
+            ["probe-a", "probe-b"].contains(&show_probe_value.as_str()),
+            "unexpected random header on /api/show: {show_probe_value}"
+        );
+        assert_ne!(
+            ps_probe_value, show_probe_value,
+            "each native Ollama probe must advance random-header rotation"
         );
 
         // Enrichment still works: the serving window comes from /api/ps.

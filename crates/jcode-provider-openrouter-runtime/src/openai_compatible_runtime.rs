@@ -55,6 +55,19 @@ impl OpenRouterProvider {
             .clone()
             .unwrap_or_else(|| DEFAULT_MODEL.to_string());
 
+        let random_header_candidates = Arc::new(resolved_provider_random_header_candidates(
+            &jcode_base::config::config().provider,
+            None,
+            "[provider]",
+        )?);
+        let random_header_rotation = shared_openrouter_rotation(
+            Some(&resolved.id),
+            &api_base,
+            &random_header_candidates,
+            jcode_base::config::config()
+                .provider
+                .random_headers_rotation_requests,
+        );
         Ok(Self {
             client: jcode_provider_core::shared_http_client(),
             model: Arc::new(RwLock::new(model.clone())),
@@ -99,6 +112,8 @@ impl OpenRouterProvider {
                 None,
                 "[provider]",
             )?,
+            random_header_candidates,
+            random_header_rotation,
         })
     }
 }

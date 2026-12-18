@@ -101,6 +101,10 @@ async fn mock_chat(
                 auth,
                 false,
                 HeaderMap::new(),
+                Arc::new(std::collections::BTreeMap::new()),
+                Arc::new(Mutex::new(
+                    jcode_base::provider_catalog::RandomHeaderRotation::default(),
+                )),
                 "test".into(),
                 request,
                 false,

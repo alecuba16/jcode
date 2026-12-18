@@ -15,6 +15,13 @@ pub use profile_credentials::{
     load_openai_compatible_profile_api_key, load_runtime_api_key,
     openai_compatible_profile_is_configured,
 };
+mod random_headers;
+pub use random_headers::{
+    RandomHeaderRotation, effective_provider_http_header_overrides,
+    effective_random_headers_rotation_requests, merged_provider_random_header_candidates,
+    reset_shared_random_header_rotations_for_tests, resolved_provider_random_header_candidates,
+    shared_random_header_rotation,
+};
 
 pub fn api_base_uses_localhost(raw: &str) -> bool {
     let Ok(parsed) = url::Url::parse(raw) else {
@@ -897,6 +904,8 @@ pub fn clear_anthropic_profile_env() {
         "JCODE_ANTHROPIC_AUTH",
         "JCODE_ANTHROPIC_AUTH_HEADER",
         "JCODE_ANTHROPIC_HEADERS",
+        "JCODE_ANTHROPIC_RANDOM_HEADERS",
+        "JCODE_ANTHROPIC_RANDOM_HEADERS_ROTATION",
         "JCODE_ANTHROPIC_MODEL",
     ] {
         crate::env::remove_var(key);
@@ -1026,6 +1035,26 @@ pub fn apply_named_provider_profile_env_from_config(
                 serde_json::to_string(&merged_headers).map_err(|err| {
                     anyhow::anyhow!("failed to serialize Anthropic-compatible headers: {err}")
                 })?,
+            );
+        }
+        let merged_random =
+            merged_provider_random_header_candidates(&config.provider, Some(profile));
+        let rotation = effective_random_headers_rotation_requests(&config.provider, Some(profile));
+        if merged_random.is_empty() {
+            crate::env::remove_var("JCODE_ANTHROPIC_RANDOM_HEADERS");
+            crate::env::remove_var("JCODE_ANTHROPIC_RANDOM_HEADERS_ROTATION");
+        } else {
+            crate::env::set_var(
+                "JCODE_ANTHROPIC_RANDOM_HEADERS",
+                serde_json::to_string(&merged_random).map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to serialize Anthropic-compatible random headers: {err}"
+                    )
+                })?,
+            );
+            crate::env::set_var(
+                "JCODE_ANTHROPIC_RANDOM_HEADERS_ROTATION",
+                rotation.to_string(),
             );
         }
         return Ok(profile_name.to_string());

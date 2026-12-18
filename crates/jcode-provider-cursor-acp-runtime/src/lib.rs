@@ -309,14 +309,10 @@ pub fn resolve_model(
         }
     }
 
-    // "default" is a placeholder from generic switch paths (`set_provider:
-    // cursor-acp` maps every provider onto one model string). It is not a
-    // Cursor model ID; treat it as "no preference" instead of failing
-    // against the live catalog.
     let requested = requested
         .map(str::trim)
-        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("default"));
-
+        .filter(|value| !value.is_empty())
+        .filter(|value| !value.eq_ignore_ascii_case("default"));
     let Some(requested) = requested else {
         return current
             .map(ToString::to_string)
@@ -535,8 +531,33 @@ impl AcpProcess {
             .await
             .is_err()
         {
-            let _ = self.child.start_kill();
+            // Timeout: escalate to SIGKILL for the whole process group so a
+            // SIGTERM-ignoring grandchild (yolo-mode shell command) cannot
+            // outlive the provider. start_kill only hits the main process.
+            // Safety: kill only targets our own child's process group.
+            #[cfg(unix)]
+            if let Some(pid) = self.child.id() {
+                let _ = self.child.start_kill();
+                // Safety: kill only targets our own child's process group.
+                unsafe {
+                    libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = self.child.start_kill();
+            }
             let _ = self.child.wait().await;
+        }
+        // The main process exited within the grace period, but its group may
+        // still hold shell children; make sure the group is dead too.
+        // Safety: kill only targets our own child's process group.
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id() {
+            // Safety: kill only targets our own child's process group.
+            unsafe {
+                libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            };
         }
     }
 
@@ -1477,10 +1498,8 @@ fn message_fingerprint(message: &Message) -> Option<String> {
             // discriminant already carries everything the wire format does.
             ContentBlock::OpenAICompaction { .. }
             | ContentBlock::ToolReference { .. }
-            | ContentBlock::ProviderNative { .. } => {}
-            // Cursor ACP never sends video blocks; only the discriminant
-            // participates in the fingerprint.
-            ContentBlock::Video { .. } => {}
+            | ContentBlock::ProviderNative { .. }
+            | ContentBlock::Video { .. } => {}
         }
     }
     Some(format!("{hasher:x}", hasher = hasher.finish()))
@@ -1611,10 +1630,13 @@ fn build_prompt(system: &str, messages: &[Message]) -> Vec<Value> {
                 // Provider-native blocks (server-side web search payloads) are
                 // only replayed by the provider that emitted them; Cursor ACP
                 // ignores them.
+                // Direct calls may bypass video filtering, so ACP never receives raw video bytes.
+                ContentBlock::Video { .. } => {
+                    text.push_str(
+                        "[Video omitted: the selected model does not support video input.]\n",
+                    );
+                }
                 ContentBlock::ProviderNative { .. } => {}
-                // Cursor ACP has no video channel; the block contributes no
-                // prompt text.
-                ContentBlock::Video { .. } => {}
             }
         }
         text.push('\n');
@@ -1626,14 +1648,25 @@ fn build_prompt(system: &str, messages: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-mod resolve_model_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
     fn ids(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn video_prompt_omits_raw_payload_and_fingerprints_the_marker() {
+        let first =
+            Message::user_with_images("watch", vec![("video/mp4".into(), "clip-one".into())]);
+        let second =
+            Message::user_with_images("watch", vec![("video/mp4".into(), "clip-two".into())]);
+
+        assert_eq!(message_fingerprint(&first), message_fingerprint(&second));
+        let prompt = build_prompt("", std::slice::from_ref(&first));
+        let serialized = serde_json::to_string(&prompt).unwrap();
+        assert!(serialized.contains("Video omitted"));
+        assert!(!serialized.contains("clip-one"));
     }
 
     /// `configured` resolution must honor Windows executable extensions: a
@@ -1731,6 +1764,61 @@ mod tests {
         static TEST_STATE_MUTEX: std::sync::LazyLock<tokio::sync::Mutex<()>> =
             std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
         &TEST_STATE_MUTEX
+    }
+
+    #[test]
+    fn exact_model_id_wins_and_preserves_settings() {
+        let models = ids(&["composer-2.5[fast=true]", "gpt-5.3-codex"]);
+        assert_eq!(
+            resolve_model(Some("composer-2.5[fast=true]"), &models, None).unwrap(),
+            "composer-2.5[fast=true]"
+        );
+    }
+
+    #[test]
+    fn bare_model_resolves_only_one_variant() {
+        let models = ids(&["gpt-5.6-sol[reasoning=medium,fast=false]"]);
+        assert_eq!(
+            resolve_model(Some("gpt-5.6-sol"), &models, None).unwrap(),
+            "gpt-5.6-sol[reasoning=medium,fast=false]"
+        );
+    }
+
+    #[test]
+    fn ambiguous_bare_model_is_rejected() {
+        let models = ids(&["composer-2.5[fast=true]", "composer-2.5[fast=false]"]);
+        let error = resolve_model(Some("composer-2.5"), &models, None).unwrap_err();
+        assert!(error.to_string().contains("ambiguous"));
+    }
+
+    #[test]
+    fn unsupported_model_is_rejected_without_fallback() {
+        let models = ids(&["gpt-5.3-codex"]);
+        let error =
+            resolve_model(Some("not-advertised"), &models, Some("gpt-5.3-codex")).unwrap_err();
+        assert!(error.to_string().contains("does not advertise"));
+    }
+
+    #[test]
+    fn omitted_model_uses_cursor_current_model() {
+        let models = ids(&["gpt-5.3-codex", "composer-2.5[fast=true]"]);
+        assert_eq!(
+            resolve_model(None, &models, Some("composer-2.5[fast=true]")).unwrap(),
+            "composer-2.5[fast=true]"
+        );
+    }
+
+    #[test]
+    fn default_placeholder_means_no_preference() {
+        let models = ids(&["gpt-5.3-codex", "composer-2.5[fast=true]"]);
+        assert_eq!(
+            resolve_model(Some("default"), &models, Some("composer-2.5[fast=true]")).unwrap(),
+            "composer-2.5[fast=true]"
+        );
+        assert_eq!(
+            resolve_model(Some("DEFAULT"), &models, None).unwrap(),
+            "gpt-5.3-codex"
+        );
     }
 
     #[test]
@@ -2917,3 +3005,6 @@ done
         .await;
     }
 }
+
+#[cfg(test)]
+mod resolve_model_tests;

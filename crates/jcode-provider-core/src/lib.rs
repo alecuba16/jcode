@@ -572,6 +572,11 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Named `[providers.<name>]` profile id backing this runtime, if any.
+    fn named_provider_profile_id(&self) -> Option<String> {
+        None
+    }
+
     /// The explicit upstream-provider pin for the current model, when the
     /// user pinned one on an aggregator runtime.
     fn explicit_provider_pin_for_current_model(&self) -> Option<String> {

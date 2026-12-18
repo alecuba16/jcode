@@ -27,6 +27,8 @@ mod usage_recording;
 mod tenant_native_tests;
 
 mod catalog;
+mod direct_headers;
+use direct_headers::*;
 
 use jcode_base::auth;
 use jcode_base::auth::oauth;
@@ -60,7 +62,7 @@ use jcode_provider_core::{
     anthropic_strip_1m_suffix as strip_1m_suffix,
 };
 use reqwest::Client;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{HeaderMap, HeaderName};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -74,126 +76,6 @@ const API_URL: &str = "https://api.anthropic.com/v1/messages";
 
 /// OAuth endpoint (with beta=true query param)
 const API_URL_OAUTH: &str = "https://api.anthropic.com/v1/messages?beta=true";
-
-fn direct_api_url() -> String {
-    let base = jcode_env::var("JCODE_ANTHROPIC_API_BASE")
-        .ok()
-        .or_else(|| jcode_env::var("ANTHROPIC_BASE_URL").ok())
-        .map(|value| value.trim().trim_end_matches('/').to_string())
-        .filter(|value| !value.is_empty());
-    match base {
-        Some(base) if base.ends_with("/messages") => base,
-        Some(base) => format!("{base}/messages"),
-        None => API_URL.to_string(),
-    }
-}
-
-fn configured_direct_headers() -> Result<HeaderMap> {
-    // Named-profile bridge wins (the profile launcher serializes its merged
-    // headers into JCODE_ANTHROPIC_HEADERS). Otherwise fall back to the global
-    // `[provider].user_agent` and `[provider.headers]` config.
-    let config_fallback = || -> HeaderMap {
-        let config = jcode_base::config::config();
-        // Reuse the shared resolver so `provider.user_agent` keeps priority
-        // over `provider.headers["User-Agent"]`, matching named profiles and
-        // the other compatible runtimes (greptile F15).
-        jcode_base::provider_catalog::merged_provider_header_overrides(&config.provider, None)
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((
-                    HeaderName::from_bytes(name.as_bytes()).ok()?,
-                    HeaderValue::from_str(value).ok()?,
-                ))
-            })
-            .collect()
-    };
-    let Some(raw) = jcode_env::var("JCODE_ANTHROPIC_HEADERS")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return Ok(config_fallback());
-    };
-    let headers: std::collections::BTreeMap<String, String> = serde_json::from_str(&raw)
-        .context("JCODE_ANTHROPIC_HEADERS must be a JSON object of string values")?;
-    let mut result = HeaderMap::new();
-    for (name, value) in headers {
-        let name = HeaderName::from_bytes(name.as_bytes())
-            .with_context(|| format!("invalid Anthropic-compatible header name '{name}'"))?;
-        let value = HeaderValue::from_str(&value)
-            .with_context(|| format!("invalid value for Anthropic-compatible header '{name}'"))?;
-        result.insert(name, value);
-    }
-    Ok(result)
-}
-
-fn direct_auth_mode() -> String {
-    jcode_env::var("JCODE_ANTHROPIC_AUTH")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| {
-            if jcode_env::var("ANTHROPIC_AUTH_TOKEN")
-                .ok()
-                .is_some_and(|value| !value.trim().is_empty())
-            {
-                "bearer".to_string()
-            } else {
-                "header".to_string()
-            }
-        })
-        .trim()
-        .to_ascii_lowercase()
-}
-
-#[derive(Clone)]
-struct DirectTransportConfig {
-    api_url: String,
-    oauth_api_url: Option<String>,
-    tenant: bool,
-    /// An explicit set_model pins even a previously automatic tenant route.
-    tenant_model_fallback: Arc<AtomicBool>,
-    headers: std::result::Result<HeaderMap, String>,
-    auth_mode: String,
-    auth_header: String,
-}
-
-impl DirectTransportConfig {
-    fn from_env() -> Self {
-        Self {
-            api_url: direct_api_url(),
-            oauth_api_url: None,
-            tenant: false,
-            tenant_model_fallback: Arc::default(),
-            headers: configured_direct_headers().map_err(|err| format!("{err:#}")),
-            auth_mode: direct_auth_mode(),
-            auth_header: jcode_env::var("JCODE_ANTHROPIC_AUTH_HEADER")
-                .unwrap_or_else(|_| "x-api-key".to_string()),
-        }
-    }
-}
-
-fn active_anthropic_profile_models() -> Option<Vec<String>> {
-    let Ok(profile_name) = jcode_env::var("JCODE_NAMED_PROVIDER_PROFILE") else {
-        return None;
-    };
-    let profile = jcode_base::config::config().providers.get(&profile_name)?;
-    if !matches!(
-        profile.provider_type,
-        jcode_base::config::NamedProviderType::AnthropicCompatible
-    ) {
-        return None;
-    }
-    let mut models = profile
-        .models
-        .iter()
-        .map(|configured| configured.id.clone())
-        .collect::<Vec<_>>();
-    if let Some(default) = &profile.default_model
-        && !models.contains(default)
-    {
-        models.push(default.clone());
-    }
-    Some(models)
-}
 
 #[cfg(test)]
 pub(crate) const OAUTH_BETA_HEADERS_1M: &str = jcode_provider_core::ANTHROPIC_OAUTH_BETA_HEADERS_1M;
@@ -1834,6 +1716,10 @@ impl Provider for AnthropicProvider {
         "anthropic"
     }
 
+    fn named_provider_profile_id(&self) -> Option<String> {
+        self.direct_transport.profile_name.clone()
+    }
+
     fn context_window(&self) -> usize {
         if self.tenant.is_some() {
             return jcode_provider_core::context_limit_for_model_with_provider(
@@ -2129,14 +2015,6 @@ async fn stream_response(
     };
 
     let mut req = client.post(url);
-    if !is_oauth {
-        req = req.headers(
-            direct_transport
-                .headers
-                .clone()
-                .map_err(anyhow::Error::msg)?,
-        );
-    }
     req = req.header("anthropic-version", API_VERSION).header(
         "accept",
         if is_oauth {
@@ -2164,6 +2042,7 @@ async fn stream_response(
             oauth_session_id,
         );
     } else {
+        let effective_headers = direct_transport.effective_headers()?;
         // Direct API keys use x-api-key
         // Include prompt-caching beta header
         let beta_header = if is_1m_model(model_name) {
@@ -2186,16 +2065,12 @@ async fn stream_response(
                 "invalid JCODE_ANTHROPIC_AUTH value '{value}' (expected bearer, header, or none)"
             ),
         };
-        // A configured `anthropic-beta` (from JCODE_ANTHROPIC_HEADERS) replaces
-        // the built-in beta list instead of appending a second header.
-        if !direct_transport
-            .headers
-            .as_ref()
-            .map(|headers| headers.contains_key("anthropic-beta"))
-            .unwrap_or(false)
-        {
+        // A configured or rotated `anthropic-beta` replaces the built-in beta list.
+        if !effective_headers.contains_key("anthropic-beta") {
             req = req.header("anthropic-beta", beta_header);
         }
+        // Apply overrides last so static and rotated random headers beat built-in defaults.
+        req = req.headers(effective_headers);
     }
 
     let req =
@@ -2437,6 +2312,10 @@ mod account_failover_tests;
 
 #[cfg(test)]
 mod account_binding_tests;
+
+#[cfg(test)]
+#[allow(clippy::await_holding_lock)]
+mod random_header_tests;
 
 #[cfg(test)]
 mod sse_utf8_chunk_tests {
