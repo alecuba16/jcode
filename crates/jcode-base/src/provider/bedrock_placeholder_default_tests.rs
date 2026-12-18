@@ -36,9 +36,8 @@ fn bedrock_placeholder_skips_unusable_routes() {
         route("anthropic.claude-sonnet-4-20250514-v1:0", true),
     ];
     assert_eq!(
-        bedrock_promoted_default(bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL, &routes)
-            .as_deref(),
-        Some("anthropic.claude-sonnet-4-20250514-v1:0")
+        bedrock_promoted_default(bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL, &routes),
+        None
     );
 }
 
@@ -76,6 +75,19 @@ fn new_bedrock_provider_starts_on_newest_cached_flagship() {
     std::fs::write(
         &cache,
         serde_json::json!({
+            "models": ["anthropic.claude-3-5-sonnet-20241022-v2:0", "amazon.nova-pro-v1:0"],
+            "inference_profiles": [],
+            "region": null,
+            "fetched_at_rfc3339": "2026-10-01T00:00:00Z",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let older_only = new_bedrock_provider().model();
+
+    std::fs::write(
+        &cache,
+        serde_json::json!({
             "models": [
                 "anthropic.claude-3-5-sonnet-20241022-v2:0",
                 "anthropic.claude-sonnet-4-20250514-v1:0",
@@ -102,6 +114,11 @@ fn new_bedrock_provider_starts_on_newest_cached_flagship() {
             None => crate::env::remove_var(key),
         }
     }
+    assert_eq!(
+        older_only,
+        bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL,
+        "only-older catalog must not demote the shipped flagship"
+    );
     assert_eq!(promoted, "anthropic.claude-opus-6-v1:0");
     assert_eq!(pinned, "anthropic.claude-3-5-haiku-20241022-v1:0");
 }
