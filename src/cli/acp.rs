@@ -4,7 +4,7 @@ use crate::protocol::{Request, ServerEvent};
 use crate::transport::{ReadHalf, WriteHalf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -106,6 +106,8 @@ fn is_daemon_disconnect(err: &anyhow::Error) -> bool {
     })
 }
 
+const POKE_QUEUE_CAP: usize = 8;
+
 struct DaemonSession {
     session_id: String,
     reader: Mutex<BufReader<ReadHalf>>,
@@ -113,6 +115,9 @@ struct DaemonSession {
     next_request_id: AtomicU64,
     active_prompt_id: Mutex<Option<u64>>,
     prompt_running: AtomicBool,
+    /// Poke controls received while a prompt owns the reader; replayed when
+    /// the running turn finishes.
+    queued_poke_commands: Mutex<VecDeque<(Value, Option<String>)>>,
     /// Set by `session/cancel` while a prompt is running; scoped to that prompt.
     cancel_requested: AtomicBool,
     ui_state: Mutex<SessionUiState>,
@@ -350,6 +355,7 @@ impl DaemonSession {
             next_request_id: AtomicU64::new(next_request_id),
             active_prompt_id: Mutex::new(None),
             prompt_running: AtomicBool::new(false),
+            queued_poke_commands: Mutex::new(VecDeque::new()),
             cancel_requested: AtomicBool::new(false),
             ui_state: Mutex::new(SessionUiState::default()),
             working_dir: None,
@@ -680,6 +686,48 @@ impl AcpRuntime {
         Ok(())
     }
 
+    /// While a turn owns the reader, poke controls cannot be exchanged
+    /// concurrently; queue them for replay when the turn finishes. The check
+    /// sits inside the queue lock: a drain that has already seen an empty
+    /// queue cannot leave a late enqueue behind. The queue is bounded and
+    /// duplicate controls coalesce to the newest rpc id: repeated /poke spam
+    /// should not replay into N back-to-back model turns. Returns true when
+    /// the control was queued.
+    async fn enqueue_poke_control(
+        &self,
+        session: &DaemonSession,
+        id: Value,
+        arg: Option<String>,
+    ) -> Result<bool> {
+        let mut queue = session.queued_poke_commands.lock().await;
+        if !session.prompt_running.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        if let Some(position) = queue.iter().position(|(_, queued)| *queued == arg) {
+            let Some((old_id, _)) = queue.remove(position) else {
+                return Ok(true);
+            };
+            queue.push_back((id, arg));
+            drop(queue);
+            // Resolve superseded requests immediately instead of replaying
+            // them later: their intent is already covered by the newer
+            // control, and a late reply would hit a timed-out request.
+            self.write_error_value(
+                old_id,
+                JSONRPC_SERVER_ERROR,
+                "poke superseded by a newer queued poke".to_string(),
+            )
+            .await?;
+        } else if queue.len() >= POKE_QUEUE_CAP {
+            drop(queue);
+            self.write_error_value(id, JSONRPC_SERVER_ERROR, "poke queue full".to_string())
+                .await?;
+        } else {
+            queue.push_back((id, arg));
+        }
+        Ok(true)
+    }
+
     async fn handle_session_prompt(&self, message: JsonRpcMessage) -> Result<()> {
         let Some(id) = message.id else {
             return Ok(());
@@ -714,6 +762,12 @@ impl AcpRuntime {
             .await?;
             return Ok(());
         };
+
+        if let Some(Ok(AcpSlashCommand::Poke(arg))) = parse_acp_slash_command(&text)
+            && self.enqueue_poke_control(&session, id.clone(), arg).await?
+        {
+            return Ok(());
+        }
 
         if session
             .prompt_running
@@ -1310,6 +1364,9 @@ impl AcpRuntime {
         explicit_skill: Option<String>,
     ) -> Result<()> {
         if let Some(command) = parse_acp_slash_command(&text) {
+            if let Ok(AcpSlashCommand::Poke(arg)) = &command {
+                return self.run_poke_command(rpc_id, session, arg.clone()).await;
+            }
             let response = match command {
                 Ok(command) => {
                     self.with_reconnect(&session, || {
@@ -1331,6 +1388,7 @@ impl AcpRuntime {
             .await?;
             self.write_result(rpc_id, prompt_response("end_turn", &TurnUsage::default()))
                 .await?;
+            let _ = self.drain_queued_poke_commands(&session).await;
             return Ok(());
         }
 
@@ -1414,7 +1472,21 @@ impl AcpRuntime {
             }
         }
 
-        let mut mapper = self.event_mapper(&session);
+        self.stream_turn_until_done(&session, rpc_id, prompt_id)
+            .await?;
+        Ok(())
+    }
+
+    /// The shared event loop behind a streamed turn: relays daemon events to
+    /// the ACP client until the turn completes, writing the terminal response
+    /// for cancel and error outcomes. Caller must set `active_prompt_id`.
+    async fn stream_turn_until_done(
+        &self,
+        session: &DaemonSession,
+        rpc_id: Value,
+        prompt_id: u64,
+    ) -> Result<()> {
+        let mut mapper = self.event_mapper(session);
         let mut outcome = TurnOutcome::default();
         let mut turn_usage = TurnUsage::default();
         loop {
@@ -1425,8 +1497,17 @@ impl AcpRuntime {
                     // turn ran or its user message was persisted is unknown,
                     // so never resend it. Reattach so the session keeps
                     // working, and let the client decide whether to resend.
-                    let reattach = self.reconnect_session(&session).await;
-                    cleanup_prompt_state(&session).await;
+                    let reattach = self.reconnect_session(session).await;
+                    cleanup_prompt_state(session).await;
+                    // The queued poke controls were promised a reply once the
+                    // interrupted turn finished. It never will: settle them
+                    // now so they cannot replay after unrelated later work.
+                    // After a successful reattach they run against the fresh
+                    // daemon; without one, the drain's dead-socket error
+                    // still replies to each queued request.
+                    self.log_poke_drain_failure(
+                        Box::pin(self.drain_queued_poke_commands(session)).await,
+                    );
                     return Err(match reattach {
                         Ok(()) => err.context(
                             "Jcode daemon restarted during this turn; the session was \
@@ -1439,7 +1520,13 @@ impl AcpRuntime {
                     });
                 }
                 Err(err) => {
-                    cleanup_prompt_state(&session).await;
+                    cleanup_prompt_state(session).await;
+                    // Non-disconnect failures end this turn for good too;
+                    // queued controls get their reply from the drain instead
+                    // of waiting for a turn that will never finish.
+                    self.log_poke_drain_failure(
+                        Box::pin(self.drain_queued_poke_commands(session)).await,
+                    );
                     return Err(err);
                 }
             };
@@ -1457,14 +1544,16 @@ impl AcpRuntime {
                 ServerEvent::Error { id, message, .. } if id == prompt_id => {
                     if session.cancel_requested.load(Ordering::SeqCst) {
                         // Cancellation-induced failures still complete as cancelled.
-                        cleanup_prompt_state(&session).await;
                         self.write_result(rpc_id, prompt_response("cancelled", &turn_usage))
                             .await?;
+                        cleanup_prompt_state(session).await;
+                        let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
                         return Ok(());
                     }
-                    cleanup_prompt_state(&session).await;
                     self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, message)
                         .await?;
+                    cleanup_prompt_state(session).await;
+                    let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
                     return Ok(());
                 }
                 ServerEvent::KvCacheRequest { .. } | ServerEvent::RetryRollback { .. } => {
@@ -1548,9 +1637,10 @@ impl AcpRuntime {
         }
 
         let stop_reason = outcome.stop_reason(session.cancel_requested.load(Ordering::SeqCst));
-        cleanup_prompt_state(&session).await;
         self.write_result(rpc_id, prompt_response(stop_reason, &turn_usage))
             .await?;
+        cleanup_prompt_state(session).await;
+        let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
         Ok(())
     }
 
@@ -1643,6 +1733,119 @@ impl AcpRuntime {
                     .clone()
                     .unwrap_or(effort);
                 Ok(format!("Set reasoning effort to `{selected}`."))
+            }
+            // Intercepted by run_prompt before this generic path.
+            AcpSlashCommand::Poke(_) => {
+                anyhow::bail!("/poke is handled by the dedicated poke path")
+            }
+        }
+    }
+
+    /// `/poke [on|off|status|continue|pause]`: forwards the runtime command
+    /// to the daemon, relays its reply, and, when the daemon launched a
+    /// follow-up turn (`data["started"]`), streams that turn to the ACP client
+    /// under the same request id instead of sending a new prompt.
+    async fn run_poke_command(
+        &self,
+        rpc_id: Value,
+        session: Arc<DaemonSession>,
+        arg: Option<String>,
+    ) -> Result<()> {
+        let (prompt_id, data, message) =
+            match self.exchange_poke_control_reconnecting(&session, arg).await {
+                Ok(result) => result,
+                Err(err) => {
+                    self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                        .await?;
+                    cleanup_prompt_state(&session).await;
+                    let _ = self.drain_queued_poke_commands(&session).await;
+                    return Ok(());
+                }
+            };
+
+        self.write_notification(
+            "session/update",
+            json!({
+                "sessionId": session.session_id,
+                "update": agent_message_chunk(message),
+            }),
+        )
+        .await?;
+
+        if data.get("started").and_then(Value::as_bool) != Some(true) {
+            self.write_result(rpc_id, prompt_response("end_turn", &TurnUsage::default()))
+                .await?;
+            cleanup_prompt_state(&session).await;
+            let _ = self.drain_queued_poke_commands(&session).await;
+            return Ok(());
+        }
+
+        self.settle_poke_followup(&session, rpc_id, prompt_id)
+            .await?;
+        Ok(())
+    }
+
+    /// The settle-drain in `stream_turn_until_done` runs on an error path:
+    /// its own failures (e.g. the daemon connection died again mid-drain) are
+    /// logged instead of propagating past the turn's original error.
+    fn log_poke_drain_failure(&self, result: anyhow::Result<()>) {
+        if let Err(err) = result {
+            crate::logging::warn(&format!(
+                "ACP: settling queued poke controls failed: {err:#}"
+            ));
+        }
+    }
+
+    /// Replays poke controls queued while a prompt owned the reader. Each
+    /// entry gets its daemon reply and an ACP response; a queued bare `/poke`
+    /// can start a turn, which is streamed like any other. `prompt_running`
+    /// is CAS-claimed per entry and released by that entry's terminal path;
+    /// a claim held by another prompt is never released here.
+    async fn drain_queued_poke_commands(&self, session: &DaemonSession) -> Result<()> {
+        loop {
+            let entry = {
+                let mut queue = session.queued_poke_commands.lock().await;
+                queue.pop_front()
+            };
+            let Some((rpc_id, arg)) = entry else {
+                return Ok(());
+            };
+            if session
+                .prompt_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                let mut queue = session.queued_poke_commands.lock().await;
+                queue.push_front((rpc_id, arg));
+                return Ok(());
+            }
+            match self.exchange_poke_control_reconnecting(session, arg).await {
+                Ok((prompt_id, data, message)) => {
+                    self.write_notification(
+                        "session/update",
+                        json!({
+                            "sessionId": session.session_id,
+                            "update": agent_message_chunk(message),
+                        }),
+                    )
+                    .await?;
+                    if data.get("started").and_then(Value::as_bool) == Some(true) {
+                        self.settle_poke_followup(session, rpc_id, prompt_id)
+                            .await?;
+                    } else {
+                        self.write_result(
+                            rpc_id,
+                            prompt_response("end_turn", &TurnUsage::default()),
+                        )
+                        .await?;
+                        cleanup_prompt_state(session).await;
+                    }
+                }
+                Err(err) => {
+                    self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                        .await?;
+                    cleanup_prompt_state(session).await;
+                }
             }
         }
     }
@@ -1789,7 +1992,9 @@ async fn wait_for_done(session: &DaemonSession, request_id: u64) -> Result<()> {
             ServerEvent::Ack { .. } => {}
             ServerEvent::Done { id } if id == request_id => return Ok(()),
             ServerEvent::Error { id, message, .. } if id == request_id => anyhow::bail!(message),
-            _ => {}
+            other => {
+                crate::logging::warn(&format!("ACP wait_for_done dropped event: {other:?}"));
+            }
         }
     }
 }
@@ -1911,6 +2116,8 @@ struct EventMapper {
 }
 
 mod event_mapper;
+mod poke;
+use poke::*;
 mod idle_drain;
 use idle_drain::*;
 mod notices;
@@ -2028,7 +2235,7 @@ fn resolve_acp_skill_invocation(
 /// contain whitespace or shadow built-in commands are not advertised (they can
 /// still be invoked by typing the slash command).
 fn acp_skill_commands(skills: &crate::skill::SkillRegistry) -> Vec<Value> {
-    const BUILTIN: [&str; 3] = ["model", "models", "effort"];
+    const BUILTIN: [&str; 4] = ["model", "models", "effort", "poke"];
     skills
         .list()
         .into_iter()
@@ -2052,6 +2259,7 @@ enum AcpSlashCommand {
     Model(Option<String>),
     Models,
     Effort(Option<String>),
+    Poke(Option<String>),
 }
 
 fn parse_acp_slash_command(text: &str) -> Option<Result<AcpSlashCommand>> {
@@ -2071,6 +2279,7 @@ fn parse_acp_slash_command(text: &str) -> Option<Result<AcpSlashCommand>> {
         "models" if argument.is_none() => Some(Ok(AcpSlashCommand::Models)),
         "models" => Some(Err(anyhow::anyhow!("/models does not accept an argument"))),
         "effort" => Some(Ok(AcpSlashCommand::Effort(argument))),
+        "poke" => Some(Ok(AcpSlashCommand::Poke(argument))),
         _ => None,
     }
 }
