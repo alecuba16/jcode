@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn test_preview_pane_shows_scrollbar_when_overflowing() {
     let session = make_session_with_many_turns("preview_scroll", 60);
@@ -132,7 +134,16 @@ fn test_preview_sticky_prompt_header_survives_async_preview_load() {
     // `poll_preview_load` would (drop the channel + populate the preview).
     drop(tx);
     picker.pending_preview_load = None;
-    picker.apply_session_preview("async_sticky", full_preview);
+    picker.apply_session_preview(
+        "async_sticky",
+        LoadedSessionPreview {
+            messages: full_preview,
+            extras: PreviewExtras::default(),
+            search: None,
+            model: None,
+            provider_key: None,
+        },
+    );
 
     // Second frame: now that content is present we snap to the bottom and the
     // top prompts scroll off-screen, so the sticky header should pin a prompt.
