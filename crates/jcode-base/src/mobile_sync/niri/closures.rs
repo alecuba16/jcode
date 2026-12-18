@@ -112,7 +112,9 @@ impl Tracker {
                         other.missing_since.is_none() && other.sole_client == Some(pid)
                     })
             });
-            let watch = self.0.get_mut(&id).unwrap();
+            let Some(watch) = self.0.get_mut(&id) else {
+                continue;
+            };
             match watch.confirm(&id, now, transport.get(&id).copied(), switched) {
                 Ok(Some(at)) => sessions.push(Placement {
                     session_id: id,
