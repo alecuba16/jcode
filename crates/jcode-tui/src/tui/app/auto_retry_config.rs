@@ -28,7 +28,6 @@ impl App {
     /// the client's local provider stack, not the server-side session, so they
     /// would poison the mapping (a client that last used DeepSeek locally would
     /// resolve a remote "Claude" to `deepseek`).
-
     pub(crate) fn auto_retry_provider_profile_key(&self) -> Option<String> {
         let remote_name = self
             .is_remote

@@ -536,8 +536,7 @@ mod poke_reconnect {
 
         let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
         let daemon = async {
-            let mut conn =
-                FakeConn::accept_reattach(&harness.listener, Arc::clone(&requests)).await;
+            let conn = FakeConn::accept_reattach(&harness.listener, Arc::clone(&requests)).await;
             // Nothing else is served: any resent poke would hang the test.
             conn
         };

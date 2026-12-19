@@ -602,7 +602,6 @@ pub(super) fn model_suggestion_lines(
     let model_width = model_width
         .min(model_budget)
         .max(model_budget.min(model_floor));
-    let provider_width = provider_w.max(0);
     let mut lines = Vec::new();
     for row in start..start + visible {
         let entry = &picker.entries[picker.filtered[row]];
