@@ -51,8 +51,8 @@ pub use onboarding::{
 };
 mod server;
 pub use server::{
-    AccountVerifier, GatewayHandlers, ServerlessGateway, TurnAdmission, TurnExecutor,
-    WorkerAttachHandler, WorkerCapabilities,
+    AccountVerifier, GatewayHandlers, MobileModelDiscoverer, ServerlessGateway, TurnAdmission,
+    TurnExecutor, WorkerAttachHandler, WorkerCapabilities,
 };
 mod response_usage;
 mod serving;
