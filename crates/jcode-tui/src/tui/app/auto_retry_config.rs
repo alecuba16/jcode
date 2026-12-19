@@ -1,7 +1,32 @@
 use super::*;
 
 impl App {
+    /// Default auto-retry attempt budget when no per-provider or global
+    /// override is configured. The effective budget is resolved at call time
+    /// by `effective_auto_retry_max_attempts`; this is the fallback baseline
+    /// (and the cap used by the automatic-failover target limiter).
     pub(crate) const AUTO_RETRY_MAX_ATTEMPTS: u8 = 3;
+
+    /// Resolve the config key of the provider profile whose auto-retry
+    /// overrides apply to the active turn.
+    ///
+    /// Local mode reads `session.provider_key`, set at session start and kept
+    /// current by the local model-switch paths. Remote mode cannot: a
+    /// server-side `/model` switch updates `remote_provider_name` but never
+    /// `session.provider_key`, so that key keeps naming the launch-time
+    /// provider (greptile 4307529097). When the server has reported a provider
+    /// name, derive the profile key from it instead: a catalog profile display
+    /// name (e.g. "NVIDIA NIM" -> `nvidia-nim`) or a named `[providers.<id>]`
+    /// key resolves directly, and a canonical provider name (e.g. "Claude" ->
+    /// `claude`) through the session-key vocabulary.
+    ///
+    /// The canonical map is inlined rather than reusing
+    /// `derive_session_provider_key`, because that function consults the
+    /// client process's provider env vars first (`JCODE_RUNTIME_PROVIDER`,
+    /// `JCODE_OPENROUTER_CACHE_NAMESPACE`, ...). In remote mode those describe
+    /// the client's local provider stack, not the server-side session, so they
+    /// would poison the mapping (a client that last used DeepSeek locally would
+    /// resolve a remote "Claude" to `deepseek`).
 
     pub(crate) fn auto_retry_provider_profile_key(&self) -> Option<String> {
         let remote_name = self
@@ -13,11 +38,16 @@ impl App {
         let Some(remote_name) = remote_name else {
             return self.session.provider_key.clone();
         };
+        // Matches by display name ("NVIDIA NIM") and by profile id
+        // (`nvidia-nim`, the shape `remote_header_hint` stores).
         if let Some(profile_id) =
             crate::provider_catalog::openai_compatible_profile_id_for_display_name(remote_name)
         {
             return Some(profile_id.to_string());
         }
+        // A named `[providers.<id>]` section id reported verbatim. Checked
+        // before the canonical map so a deliberately configured id wins over
+        // inference; the map's verbatim arm below still catches lowercase ids.
         if crate::config::config().providers.contains_key(remote_name) {
             return Some(remote_name.to_string());
         }
@@ -26,6 +56,8 @@ impl App {
             "jcode" | "jcode subscription" => "jcode",
             "anthropic" | "claude" | "claude cli" => "claude",
             "openai" => "openai",
+            // The Azure slot reports its display name, while the local session
+            // key is the profile id.
             "azure openai" => "azure-openai",
             "github copilot" | "copilot" => "copilot",
             "openrouter" => "openrouter",
@@ -33,39 +65,57 @@ impl App {
             "gemini" | "google" => "gemini",
             "antigravity" => "antigravity",
             "bedrock" | "aws bedrock" => "bedrock",
+            // Unknown label ("OpenAI-compatible", ...): keep the lowercased
+            // label as the key so a matching `[providers.<id>]` section (ids
+            // are lowercase) still applies; the callers' profile lookup
+            // decides the rest.
             other => other,
         };
         Some(key.to_string())
     }
 
+    /// Resolve the effective auto-retry base delay for the active provider.
+    /// Uses the named provider profile override, then the env-resolved global
+    /// `[provider]` value. Reading the live config (instead of a value snapshotted
+    /// at construction) means a config.toml edit or env change applies to the
+    /// next retry without an app restart, matching how the per-profile overrides
+    /// already behave.
     pub(crate) fn effective_auto_retry_base_delay_secs(&self) -> u64 {
         if let Some(key) = self.auto_retry_provider_profile_key()
             && let Some(profile) = crate::config::config().providers.get(&key)
-            && let Some(value) = profile.auto_retry_base_delay_secs
+            && let Some(override_val) = profile.auto_retry_base_delay_secs
         {
-            return jcode_config_types::clamp_auto_retry_base_delay_secs(value);
+            return jcode_config_types::clamp_auto_retry_base_delay_secs(override_val);
         }
         jcode_config_types::clamp_auto_retry_base_delay_secs(
             crate::config::config().provider.auto_retry_base_delay_secs,
         )
     }
 
+    /// Resolve whether auto-retry is enabled for the active provider.
+    /// Uses the named provider profile override, then the env-resolved global
+    /// `[provider]` value. Live config read: config.toml edits and env changes
+    /// apply to the running session without a restart.
     pub(crate) fn effective_auto_retry_enabled(&self) -> bool {
         if let Some(key) = self.auto_retry_provider_profile_key()
             && let Some(profile) = crate::config::config().providers.get(&key)
-            && let Some(value) = profile.auto_retry_enabled
+            && let Some(override_val) = profile.auto_retry_enabled
         {
-            return value;
+            return override_val;
         }
         crate::config::config().provider.auto_retry_enabled
     }
 
+    /// Resolve the effective auto-retry max attempts for the active provider.
+    /// Uses the named provider profile override, then the env-resolved global
+    /// `[provider]` value. Live config read: config.toml edits and env changes
+    /// apply to the running session without a restart.
     pub(crate) fn effective_auto_retry_max_attempts(&self) -> u8 {
         if let Some(key) = self.auto_retry_provider_profile_key()
             && let Some(profile) = crate::config::config().providers.get(&key)
-            && let Some(value) = profile.auto_retry_max_attempts
+            && let Some(override_val) = profile.auto_retry_max_attempts
         {
-            return value;
+            return override_val;
         }
         crate::config::config().provider.auto_retry_max_attempts
     }
@@ -79,12 +129,16 @@ pub(super) fn drop_pending_remote_retry(app: &mut App) -> bool {
     {
         app.rate_limit_pending_message = None;
     } else {
+        // Full restore: `restore_terminal_remote_retry_input` puts the text
+        // and the consumed image attachments back so the user can resend.
         app.restore_terminal_remote_retry_input();
     }
     if matches!(app.status, ProcessingStatus::WaitingForNetwork { .. }) {
         app.status = ProcessingStatus::Idle;
         app.status_detail = None;
     }
+    // `restore_terminal_remote_retry_input` already put the failed input
+    // back; this catches the system-message path and keeps any new draft.
     app.restore_failed_input_to_box();
     app.push_display_message(DisplayMessage::system(
         "Auto-retry disabled; not resending pending remote message.".to_string(),

@@ -369,6 +369,12 @@ impl App {
         if !self.effective_auto_retry_enabled() {
             return false;
         }
+        // A caller may ask for a short budget (the auto-poke "one more"
+        // retry), but no retry budget may exceed the configured
+        // `effective_auto_retry_max_attempts` cap. Otherwise a low
+        // per-provider/global limit would be silently blown through by the
+        // hard-coded short budgets and their "attempt N/2" notices would
+        // misreport the real budget.
         let max_attempts = max_attempts.min(self.effective_auto_retry_max_attempts());
         let base_delay_secs = self.effective_auto_retry_base_delay_secs();
         let Some(pending) = self.rate_limit_pending_message.as_mut() else {

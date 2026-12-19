@@ -80,7 +80,6 @@ include!("tests/voice_input.rs");
 include!("tests/issue_998_model_status_overlay.rs");
 include!("tests/issue_1685_bounded_auto_resume.rs");
 include!("tests/held_retry_dispatch.rs");
-include!("tests/auto_retry_config.rs");
 include!("tests/spinner_slash_commands.rs");
 include!("tests/command_suggestions_cache.rs");
 include!("tests/merge_command.rs");
@@ -90,6 +89,7 @@ include!("tests/slash_command_boundaries.rs");
 include!("tests/prompt_history_cross_session.rs");
 include!("tests/ssh_remote.rs");
 include!("tests/skill_startup.rs");
+include!("tests/auto_retry_config.rs");
 include!("tests/serverless_local_resume.rs");
 
 #[test]

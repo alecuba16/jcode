@@ -788,15 +788,21 @@ pub struct NamedProviderConfig {
     /// provider/model capability settings continue to work.
     #[serde(default, alias = "disable-reasoning-heuristics")]
     pub disable_reasoning_heuristics: bool,
-    /// Per-provider overrides for global auto-retry settings.
+    /// Per-provider override for `[provider] auto_retry_base_delay_secs`.
+    /// When unset, the global value is used. Lets you be gentler on a shared
+    /// gateway that returns 429 without retry-after.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_auto_retry_base_delay_secs",
         skip_serializing_if = "Option::is_none"
     )]
     pub auto_retry_base_delay_secs: Option<u64>,
+    /// Per-provider override for `[provider] auto_retry_enabled`.
+    /// When unset, the global value is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_retry_enabled: Option<bool>,
+    /// Per-provider override for `[provider] auto_retry_max_attempts`.
+    /// When unset, the global value is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_retry_max_attempts: Option<u8>,
 }
@@ -1550,23 +1556,29 @@ pub struct ProviderConfig {
     /// A profile value wins when set; an omitted profile value inherits this.
     #[serde(default)]
     pub random_headers_rotation_requests: u64,
+    /// Base delay (seconds) between auto-retry attempts after a remote request
+    /// error. The actual backoff is linear: `base * attempt_number`. Default: 2.
+    /// Overridable via `JCODE_AUTO_RETRY_BASE_DELAY_SECS`. Raise this for shared
+    /// gateways that return 429 without a `retry-after` header, so retries are
+    /// gentler instead of hammering the endpoint at 2s/4s/6s.
+    #[serde(
+        default = "default_auto_retry_base_delay_secs",
+        deserialize_with = "deserialize_auto_retry_base_delay_secs"
+    )]
+    pub auto_retry_base_delay_secs: u64,
+    /// Whether jcode should automatically retry transient remote failures.
+    /// Default: true. Overridable via `JCODE_AUTO_RETRY_ENABLED`.
+    pub auto_retry_enabled: bool,
+    /// Maximum auto-retry attempts before giving up and surfacing the error.
+    /// Default: 3. Overridable via `JCODE_AUTO_RETRY_MAX_ATTEMPTS`. Raise this
+    /// for shared services that need more time to free up capacity.
+    pub auto_retry_max_attempts: u8,
     /// Whether the destructive-command risk gate is enabled.
     /// When enabled (default), the bash tool refuses catastrophic commands
     /// and requires justification for risky ones. When disabled, all commands
     /// run without the gate. Overridable via `JCODE_RISK_GATE_ENABLED`.
     #[serde(default = "default_risk_gate_enabled")]
     pub risk_gate_enabled: bool,
-    /// Base delay in seconds between automatic retries. Backoff is linear by
-    /// attempt number; named provider profiles can override this value.
-    #[serde(
-        default = "default_auto_retry_base_delay_secs",
-        deserialize_with = "deserialize_auto_retry_base_delay_secs"
-    )]
-    pub auto_retry_base_delay_secs: u64,
-    /// Whether transient remote failures are retried automatically.
-    pub auto_retry_enabled: bool,
-    /// Maximum number of automatic remote retry attempts.
-    pub auto_retry_max_attempts: u8,
 }
 
 fn default_risk_gate_enabled() -> bool {
@@ -1608,10 +1620,10 @@ impl Default for ProviderConfig {
             random_headers: std::collections::BTreeMap::new(),
             random_header_files: std::collections::BTreeMap::new(),
             random_headers_rotation_requests: 0,
-            risk_gate_enabled: true,
             auto_retry_base_delay_secs: 2,
             auto_retry_enabled: true,
             auto_retry_max_attempts: 3,
+            risk_gate_enabled: true,
         }
     }
 }

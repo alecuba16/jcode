@@ -971,6 +971,11 @@ impl Config {
             self.provider.request_compression = v.trim().to_ascii_lowercase();
         }
 
+        if let Ok(v) = jcode_env::var("JCODE_RISK_GATE_ENABLED") {
+            // Match the bash gate (env_allows_gate): only explicit falsy
+            // spellings disable; truthy and unrecognized values keep it on.
+            self.provider.risk_gate_enabled = risk_gate::env_allows_gate(&v);
+        }
         if let Ok(v) = jcode_env::var("JCODE_AUTO_RETRY_BASE_DELAY_SECS")
             && let Ok(parsed) = v.trim().parse::<u64>()
         {
@@ -988,13 +993,6 @@ impl Config {
         {
             self.provider.auto_retry_max_attempts = parsed;
         }
-
-        if let Ok(v) = std::env::var("JCODE_RISK_GATE_ENABLED") {
-            if let Some(enabled) = risk_gate::env_override(&v) {
-                self.provider.risk_gate_enabled = enabled;
-            }
-        }
-
         // Copilot premium mode: env var overrides config
         // If set in config but not in env, propagate config -> env
         if let Ok(v) = jcode_env::var("JCODE_COPILOT_PREMIUM") {
@@ -1053,7 +1051,7 @@ pub mod risk_gate {
 
     /// The raw `JCODE_RISK_GATE_ENABLED` value if set.
     pub fn env_override_raw() -> Option<String> {
-        std::env::var("JCODE_RISK_GATE_ENABLED").ok()
+        jcode_env::var("JCODE_RISK_GATE_ENABLED").ok()
     }
 
     /// The effective gate decision for an env value: explicit falsy spellings
@@ -1064,7 +1062,8 @@ pub mod risk_gate {
     }
 
     /// `Some(enabled)` when the raw env value is a recognized spelling, else
-    /// `None`. Convenience alias of [`parse_env_value`] for override reading.
+    /// `None`. Kept for callers that need strict parsing; the gate decision
+    /// itself uses [`env_allows_gate`] so config and the bash gate agree.
     pub fn env_override(raw: &str) -> Option<bool> {
         parse_env_value(raw)
     }
