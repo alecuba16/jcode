@@ -880,6 +880,10 @@ impl crate::tui::TuiState for App {
         App::advance_command_suggestions_epoch(self)
     }
 
+    fn file_chips(&self) -> &[std::path::PathBuf] {
+        &self.file_chips
+    }
+
     fn command_suggestion_selected(&self) -> usize {
         self.command_suggestion_selected
     }
@@ -1781,6 +1785,14 @@ impl crate::tui::TuiState for App {
             None
         };
 
+        let mut mcp_servers: Vec<(String, usize)> = self
+            .mcp_server_names
+            .iter()
+            .filter(|(_, tool_count)| *tool_count > 0)
+            .map(|(name, tool_count)| (name.clone(), *tool_count))
+            .collect();
+        mcp_servers.sort_by(|left, right| left.0.cmp(&right.0));
+
         // Resumed sessions park prior usage in `remote_total_tokens` (totals
         // reset), so Overview spends must add both, like `widget_usage_info_inner`.
         let totals = &self.token_accounting;
@@ -1878,6 +1890,7 @@ impl crate::tui::TuiState for App {
             todos_summary,
             swarm_info,
             background_info,
+            mcp_servers,
             usage_info,
             usage_display_used: crate::config::config().display.usage_display_used(),
             tokens_per_second,
@@ -2247,9 +2260,16 @@ impl crate::tui::TuiState for App {
     fn inline_interactive_state(&self) -> Option<&crate::tui::InlineInteractiveState> {
         self.inline_interactive_state.as_ref()
     }
+    fn model_picker_target(&self) -> crate::tui::ModelPickerTarget {
+        self.model_picker_target
+    }
 
     fn inline_view_state(&self) -> Option<&crate::tui::InlineViewState> {
         self.inline_view_state.as_ref()
+    }
+
+    fn pending_decision(&self) -> Option<&crate::tui::app::PendingDecision> {
+        self.pending_decision.as_ref()
     }
 
     fn changelog_scroll(&self) -> Option<usize> {

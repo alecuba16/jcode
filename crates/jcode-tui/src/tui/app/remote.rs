@@ -30,9 +30,11 @@ mod held_network;
 #[cfg(test)]
 pub(super) use held_network::wait_for_held_network_with;
 pub(super) use held_network::{sync_held_network_wait, wait_for_held_network};
+// mcp_remote_toggle: client side of the daemon-routed /mcp toggle
 mod input_dispatch;
 mod key_handling;
 mod latency;
+mod mcp_remote_toggle;
 mod queue_recovery;
 mod reconnect;
 mod server_event_handlers;
@@ -55,8 +57,7 @@ use queue_recovery::{
     recover_local_interleave_to_queue, recover_rejected_queued_continuation,
     recover_stranded_soft_interrupts, recover_undelivered_queued_continuation,
 };
-// Re-export for sibling modules and tests that access reconnect state and helpers
-// through `super::remote::*` without reaching into private submodules directly.
+// Re-export reconnect state/helpers to siblings via `super::remote::*`.
 #[allow(unused_imports)]
 pub(super) use reconnect::{
     ConnectOutcome, PostConnectOutcome, ReloadReconnectHints, RemoteRunState, connect_with_retry,
@@ -76,6 +77,8 @@ use disconnected_input::handle_ctrl_kill_to_end;
 #[cfg(test)]
 pub(in crate::tui::app) use disconnected_input::handle_disconnected_key;
 pub(super) use disconnected_input::handle_disconnected_key_event;
+#[cfg(test)]
+use disconnected_input::queue_message_for_reconnect;
 #[allow(unused_imports)]
 pub(super) use input_dispatch::{
     apply_remote_transcript_event, apply_transcript_event, begin_remote_send,
@@ -140,6 +143,10 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
     needs_redraw |= app.retire_expired_status_notice();
     needs_redraw |= app.poll_usage_reset();
     needs_redraw |= app.poll_cloud_job();
+    // Queue an automatic memory optimization pass when idle/bg-waiting. The
+    // poll guards itself (SSH remote, replay, busy, queue), so calling it on
+    // the remote tick is safe even while streaming.
+    app.poll_memory_optimize();
     if app.take_cloud_remote_interrupt() {
         if let Err(error) = remote.cancel_with_reason("cloud_handoff_ready").await {
             crate::logging::warn(&format!(
@@ -264,6 +271,7 @@ pub(super) async fn handle_tick(app: &mut App, remote: &mut RemoteConnection) ->
     needs_redraw |= app.prune_irrelevant_background_tasks();
     needs_redraw |= app.refresh_side_panel_linked_content_if_due();
     needs_redraw |= app.poll_model_picker_load();
+    needs_redraw |= app.maybe_flush_pending_model_config_persist();
     needs_redraw |= app.poll_session_picker_load();
     needs_redraw |= app.poll_session_picker_presence();
     needs_redraw |= app.poll_session_picker_search_submission();
@@ -704,6 +712,10 @@ pub(super) async fn handle_bus_event(
             super::commands::handle_git_status_completed(app, result);
             true
         }
+        Ok(BusEvent::McpToggleCompleted(toggle)) => {
+            super::local::handle_mcp_toggle_completed(app, toggle);
+            true
+        }
         Ok(BusEvent::ProductivityReportReady(event)) => {
             app.handle_productivity_report_ready(event);
             true
@@ -1019,6 +1031,7 @@ fn restore_unconfirmed_model_switch_prompts(app: &mut App) {
             auto_retry: false,
             retry_attempts: 0,
             raw_input: Some(prepared.raw_input),
+            file_chips: prepared.file_chips,
         });
     }
 }
@@ -1069,6 +1082,13 @@ pub(super) fn handle_disconnect(
         app.set_status_notice("Model switch unconfirmed; check /model");
     }
     app.revoke_cloud_environment();
+    // The daemon-side reply channel for any pending ask_user question dies
+    // with the connection: if the turn finishes while the TUI is
+    // disconnected, its ToolDone/Done events are never seen and the restored
+    // History does not clear the chooser, leaving the input locked forever.
+    // Drop the visible chooser and the queued questions now, and republish
+    // `working` so herdr/herdr-webui do not keep the pane marked blocked.
+    app.clear_decisions_and_unblock();
     let detail = if state.server_reload_in_progress {
         "server reload in progress".to_string()
     } else if let Some(reason) = reason.as_ref() {

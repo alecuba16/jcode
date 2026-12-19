@@ -137,6 +137,7 @@ pub(super) fn ssh_unsupported_command(input: &str) -> bool {
         "/logout"
             | "/auth"
             | "/config"
+            | "/settings"
             | "/permissions"
             | "/permission"
             | "/agents"
@@ -195,6 +196,7 @@ pub(super) fn ssh_unsupported_command(input: &str) -> bool {
             | "/btw"
             | "/transfer"
             | "/desktop"
+            | "/memory_optimize"
             | "/workspace"
     )
 }
@@ -235,6 +237,17 @@ pub(super) fn handle_ssh_unsupported_command(app: &mut App, input: &str) -> bool
 pub(super) fn contains_registered_slash_command(input: &str) -> bool {
     let names: Vec<_> = super::registered_command_names().collect();
     !super::slash_command_parser::find_known_commands(input, &names).is_empty()
+}
+
+/// `dispatch_local_command`, but a cancel-shaped reply (`/cancel`, `/stop`)
+/// goes to a pending prompt instead of dispatch: handle_cancel_command never
+/// clears pending_login, so the prompt must claim its reply. (4837426184)
+pub(super) fn dispatch_local_command_respecting_prompts(app: &mut App, trimmed: &str) -> bool {
+    let is_cancel = matches!(trimmed, "/cancel" | "/stop");
+    let prompt_pending = app.pending_login.is_some()
+        || app.pending_account_input.is_some()
+        || app.pending_ssh_remote_name.is_some();
+    (!is_cancel || !prompt_pending) && dispatch_local_command(app, trimmed)
 }
 
 /// Returns `true` when a handler claimed the input. Callers own presentation
@@ -339,6 +352,7 @@ fn dispatch_single_local_command(app: &mut App, trimmed: &str) -> bool {
         || super::commands::handle_dictation_command(app, trimmed)
         || super::commands::handle_config_command(app, trimmed)
         || super::commands::handle_latex_command(app, trimmed)
+        || super::commands::handle_mcp_command(app, trimmed)
         || super::commands_colors::handle_colors_command(app, trimmed)
         || super::commands::handle_log_command(app, trimmed)
         || super::commands::handle_diff_command(app, trimmed)
@@ -512,6 +526,9 @@ mod tests {
             "/refactor resume",
             "/review",
             "/subagent investigate",
+            "/settings",
+            "/settings decisions off",
+            "/settings decision-timeout 30",
         ] {
             assert!(super::ssh_unsupported_command(command), "{command}");
         }

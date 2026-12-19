@@ -1,6 +1,8 @@
 #[path = "mod_picker_memory.rs"]
 mod picker_memory;
 use picker_memory::estimate_picker_entry_bytes;
+mod model_picker_target;
+pub use model_picker_target::ModelPickerTarget;
 
 pub mod account_picker;
 pub(crate) mod app;
@@ -927,6 +929,11 @@ pub trait TuiState {
     /// the list also depends on mutable session state. Defaults to a no-op for
     /// impls that do not cache.
     fn advance_command_suggestions_epoch(&self) {}
+
+    /// Absolute paths of confirmed @file references. Used for chip rendering.
+    fn file_chips(&self) -> &[std::path::PathBuf] {
+        &[]
+    }
     fn command_suggestion_selected(&self) -> usize {
         0
     }
@@ -1212,15 +1219,34 @@ pub trait TuiState {
     /// Interactive inline UI state (picker-like flows shown above input)
     // ---- Inline ----
     fn inline_interactive_state(&self) -> Option<&InlineInteractiveState>;
+    /// Which surface Enter applies the highlighted runtime `/model` entry to
+    /// (Ctrl+T cycles it). Only meaningful while a runtime model picker is
+    /// open.
+    fn model_picker_target(&self) -> ModelPickerTarget {
+        ModelPickerTarget::Current
+    }
     /// Passive inline UI state (informational views shown above input)
     fn inline_view_state(&self) -> Option<&InlineViewState> {
         None
     }
     /// General inline UI state shown above input.
     fn inline_ui_state(&self) -> Option<InlineUiStateRef<'_>> {
-        self.inline_interactive_state()
-            .map(InlineUiStateRef::Interactive)
+        // A blocking ask_user decision outranks every other inline view: while
+        // the chooser is open, the input box is locked and the chooser owns
+        // the keyboard. If a picker (e.g. the /model preview) was showing when
+        // the question arrived, rendering it here would hide the chooser the
+        // keys are actually going to.
+        self.pending_decision()
+            .map(InlineUiStateRef::Decision)
+            .or_else(|| {
+                self.inline_interactive_state()
+                    .map(InlineUiStateRef::Interactive)
+            })
             .or_else(|| self.inline_view_state().map(InlineUiStateRef::View))
+    }
+    /// Blocking decision request from the agent's ask_user tool, if active.
+    fn pending_decision(&self) -> Option<&crate::tui::app::PendingDecision> {
+        None
     }
     /// Changelog overlay scroll offset (None = not showing)
     // ---- Overlay ----
@@ -1703,6 +1729,8 @@ impl InlineViewState {
 pub enum InlineUiStateRef<'a> {
     View(&'a InlineViewState),
     Interactive(&'a InlineInteractiveState),
+    /// Blocking decision chooser from the agent's ask_user tool
+    Decision(&'a crate::tui::app::PendingDecision),
 }
 
 impl PickerKind {
@@ -1991,6 +2019,7 @@ pub struct PickerEntry {
     pub is_current: bool,
     pub is_default: bool,
     pub is_favorite: bool,
+    pub is_memory_model: bool,
     pub recommended: bool,
     /// Model recommendation rank, or effective account priority in /account.
     /// usize::MAX means no ranked account metadata (e.g. management actions).

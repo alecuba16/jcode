@@ -405,10 +405,9 @@ impl OpenRouterStream {
                 });
             }
 
-            // Check for error
-            // Keep the full error payload visible (branch: 429 bodies with
-            // code/metadata/raw stay intact for the router and TUI) while still
-            // honoring upstream's null-error guard and terminal-envelope stop
+            // Check for error. Keep the full error payload visible (429 bodies
+            // with code/metadata/raw stay intact for the router and TUI) while
+            // still honoring the null-error guard and terminal-envelope stop
             // markers: a stop marker wins, otherwise the full payload is
             // formatted verbatim.
             if let Some(error) = parsed.get("error").filter(|value| !value.is_null()) {

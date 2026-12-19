@@ -160,7 +160,11 @@ class Isolation(unittest.TestCase):
         # The `server:` banner scrolls with the transcript, so a poke-notice
         # flood can push it out of the pane entirely. The pinned bottom status
         # line keeps answering which client owns the pane.
-        flood = ("Auto-poke 10/10: retry\n" * 60) + "server: local\n" + ("notice\n" * 20)
+        flood = (
+            ("Auto-poke 10/10: retry\n" * 60)
+            + "server: local\n"
+            + ("notice\n" * 20)
+        )
         for cloud in (True, False):
             with self.subTest(cloud=cloud):
                 fixture = Mock(sid="moved-session")
@@ -170,6 +174,27 @@ class Isolation(unittest.TestCase):
                 with patch("cloud_acceptance_tui.wait_for",
                           side_effect=lambda predicate, _: self.assertTrue(predicate())):
                     acceptance.CloudTUI.wait_attachment(fixture, cloud=cloud)
+
+    def test_attachment_rejects_stale_transcript_without_cloud_status_bar(self):
+        from unittest.mock import Mock
+
+        # A stale transcript header and an idle state do not identify the new
+        # client; only its pinned cloud status bar does.
+        fixture = Mock(sid="moved-session")
+        fixture.frame.return_value = (
+            ("Auto-poke 9/10: retry\n" * 40) + "server: SSH cloud-acceptance"
+        )
+        fixture.state.return_value = {"remote": True, "remote_session_id": fixture.sid}
+        result = {}
+
+        def poll(predicate, description):
+            self.assertIn("TUI reattachment", description)
+            result["ready"] = predicate()
+            return True
+
+        with patch("cloud_acceptance_tui.wait_for", side_effect=poll):
+            acceptance.CloudTUI.wait_attachment(fixture, cloud=True)
+        self.assertIs(result["ready"], False, "stale header must not count as attached")
 
     def test_attachment_rejects_outgoing_client_bar_after_flood(self):
         from unittest.mock import Mock

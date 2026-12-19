@@ -408,7 +408,7 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
             }
             app.upstream_provider = None;
             app.cancel_pending_provider_failover("Provider auto-switch canceled");
-            remote.set_model(model_name).await?;
+            remote.set_model(model_name, true).await?;
             app.remote_model_switch_in_flight = true;
             return Ok(());
         }
@@ -681,6 +681,7 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
                 raw_input: prompt.to_string(),
                 expanded: prompt.to_string(),
                 images: prepared.images,
+                file_chips: prepared.file_chips,
             };
             route_prepared_input_to_new_remote_session(app, remote, prepared).await?;
             return Ok(());

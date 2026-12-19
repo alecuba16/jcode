@@ -20,6 +20,11 @@ mod failover;
 mod fingerprint;
 pub mod gemini;
 mod image_clamp;
+// Test-only facade re-export: `provider/tests.rs` drives the modality
+// recovery paths through `super::image_capability`, the same facade the
+// production failover path uses.
+#[cfg(test)]
+pub use jcode_provider_core::image_capability;
 pub mod jcode;
 pub mod models;
 mod multi_provider;
@@ -138,16 +143,39 @@ pub(crate) fn new_bedrock_provider() -> bedrock::BedrockProvider {
     provider
 }
 
-/// Register the live agent provider so background helpers (memory sidecar)
-/// can reach it; the most recent registration wins.
+/// Whether any message in the request carries an image block. Cheap pre-scan
+/// for the modality-rejection retry path so non-image requests never pay for
+/// the capability bookkeeping.
+fn messages_contain_images(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .flat_map(|message| message.content.iter())
+        .any(|block| matches!(block, crate::message::ContentBlock::Image { .. }))
+}
+
+/// Register the live agent provider so background helpers (memory sidecar) can
+/// reach whatever provider the user is actually running on. Safe to call more
+/// than once; the most recent registration wins.
 pub fn set_active_provider(provider: Arc<dyn Provider>) {
     *ACTIVE_PROVIDER
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
 }
 
-/// Forked handle to the registered active provider, if any; independent per
-/// [`Provider::fork`] so it will not disturb the main agent's model selection.
+/// Deep-fork a runtime whose `Provider::fork` already isolates model state
+/// (Gemini, Copilot API). Both keep their model in an internal
+/// `Arc<RwLock<String>>`; their `fork` implementations construct a fresh
+/// lock seeded from the current model, so `set_model` on the fork cannot leak
+/// back into the main agent's selection. Sidecar completions rely on this:
+/// `complete_via_provider` calls `set_model(memory_model)` on a forked handle,
+/// and the main conversation model must stay untouched.
+fn fork_shared_model_runtime(runtime: Arc<dyn Provider>) -> Arc<dyn Provider> {
+    runtime.fork()
+}
+
+/// Fetch the registered active provider, if any. Returns a forked handle so the
+/// caller gets an independent provider instance (per the [`Provider::fork`]
+/// contract) that will not interfere with the main agent's model selection.
 pub fn active_provider_fork() -> Option<Arc<dyn Provider>> {
     ACTIVE_PROVIDER
         .read()
@@ -427,6 +455,96 @@ impl MultiProvider {
 
     /// Retry only before the stream is accepted, never replay partial output.
     async fn complete_with_auto_reset(
+        &self,
+        provider: ActiveProvider,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        mode: CompletionMode<'_>,
+        resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        let mut may_reset = true;
+        loop {
+            let attempt = match mode {
+                CompletionMode::Unified { system } => {
+                    self.complete_on_provider(provider, messages, tools, system, resume_session_id)
+                        .await
+                }
+                CompletionMode::Split {
+                    system_static,
+                    system_dynamic,
+                } => {
+                    self.complete_split_on_provider(
+                        provider,
+                        messages,
+                        tools,
+                        system_static,
+                        system_dynamic,
+                        resume_session_id,
+                    )
+                    .await
+                }
+            };
+            let attempt = self.await_account_stream_start(provider, attempt).await;
+            if let Err(err) = &attempt
+                && messages_contain_images(messages)
+                && jcode_provider_core::image_capability::error_indicates_image_rejection(
+                    &err.to_string(),
+                )
+            {
+                // Record under the same capability-scoped key the lookups
+                // use (concrete runtime identity for the multiplexed
+                // OpenRouter slot), so a text-only endpoint's rejection never
+                // suppresses images for a vision-capable endpoint serving the
+                // same model name behind the same provider slot.
+                jcode_provider_core::image_capability::record_image_input_rejection(
+                    Some(self.capability_key_for(provider).as_str()),
+                    &self.provider_model_for(provider),
+                    &err.to_string(),
+                );
+                crate::logging::warn(&format!(
+                    "Provider {} rejected image input for this model; \
+                     retrying once with images replaced by text markers",
+                    Self::provider_label(provider)
+                ));
+                if let Some(filtered) =
+                    image_clamp::filter_unsupported_outbound_images(messages, false)
+                {
+                    return self
+                        .complete_with_auto_reset_filtered(
+                            provider,
+                            &filtered,
+                            tools,
+                            mode,
+                            resume_session_id,
+                        )
+                        .await;
+                }
+                return attempt;
+            }
+            if may_reset
+                && let Err(error) = &attempt
+                && Self::classify_failover_error(error).should_mark_provider_unavailable()
+                && self
+                    .try_auto_banked_reset(
+                        provider,
+                        &Self::summarize_error(error),
+                        messages,
+                        tools,
+                        mode,
+                    )
+                    .await?
+            {
+                may_reset = false;
+                continue;
+            }
+            return attempt;
+        }
+    }
+
+    /// Same auto-reset loop as [`Self::complete_with_auto_reset`], but for the
+    /// image-filtered replay pass: the filtered snapshot already replaces
+    /// image blocks, so a second modality rejection here is terminal.
+    async fn complete_with_auto_reset_filtered(
         &self,
         provider: ActiveProvider,
         messages: &[Message],
@@ -2105,6 +2223,22 @@ impl Provider for MultiProvider {
     }
 
     fn supports_image_input(&self) -> bool {
+        // A recorded runtime rejection is authoritative: the endpoint told us
+        // this exact model cannot accept images, so both the outbound filter
+        // and the turn loops must treat it as text-only even when the static
+        // capability answer (default-true for direct OpenAI-compatible
+        // endpoints) disagrees. The lookup is scoped the same way the
+        // record is (concrete runtime identity for the multiplexed
+        // OpenRouter slot), so a rejection on one endpoint never suppresses
+        // images for another endpoint serving the same model name.
+        let active = self.active_provider();
+        let key = self.capability_key_for(active);
+        if jcode_provider_core::image_capability::image_input_rejected(
+            &key,
+            &self.provider_model_for(active),
+        ) {
+            return false;
+        }
         self.active_execution_provider()
             .is_some_and(|p| p.supports_image_input())
     }
@@ -2292,9 +2426,18 @@ impl Provider for MultiProvider {
             );
         }
 
+        // A runtime image-input rejection is scoped to the model that earned
+        // it: a successful switch gives the new model a fresh capability
+        // answer. The clear is deferred until the switch succeeds, because a
+        // FAILED switch leaves the previous model active, and wiping its
+        // capability restriction would let the very next request ship pixels
+        // to the endpoint that just rejected them. Only the switched model's
+        // own record is cleared; other sessions' rejections survive.
+        let previous_capability_key = self.capability_key_for(self.active_provider());
+        let previous_model = self.provider_model_for(self.active_provider());
         // Detect which provider an unprefixed model belongs to.
         let target_provider = provider_for_model(model);
-        if let Some(target_provider) = target_provider
+        let result = if let Some(target_provider) = target_provider
             && let Some(target) = provider_from_model_key(target_provider)
         {
             self.set_model_on_provider(target, model)
@@ -2308,7 +2451,14 @@ impl Provider for MultiProvider {
         } else {
             // Unknown model - try current provider.
             self.set_model_on_provider(self.active_provider(), model)
+        };
+        if result.is_ok() {
+            jcode_provider_core::image_capability::clear_image_input_override_for_model(
+                &previous_capability_key,
+                &previous_model,
+            );
         }
+        result
     }
 
     fn set_route_selection(&self, selection: &RouteSelection) -> Result<()> {
@@ -3026,8 +3176,8 @@ impl Provider for MultiProvider {
             .copilot_api
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|inner| inner.fork());
+            .clone()
+            .map(fork_shared_model_runtime);
         let antigravity_provider = self
             .antigravity
             .read()
@@ -3037,7 +3187,8 @@ impl Provider for MultiProvider {
             .gemini
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+            .clone()
+            .map(fork_shared_model_runtime);
         mark("copy", &mut laps);
         let cursor_provider = if self
             .cursor

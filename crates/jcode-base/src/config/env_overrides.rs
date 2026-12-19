@@ -21,6 +21,11 @@ impl Config {
         {
             self.server.wake_mode = parsed;
         }
+        if let Ok(v) = jcode_env::var("JCODE_TERMINAL_STATUS_OSC9")
+            && let Some(parsed) = parse_env_bool(&v)
+        {
+            self.terminal_status_osc9 = parsed;
+        }
 
         // Keybindings
         if let Ok(v) = jcode_env::var("JCODE_SCROLL_UP_KEY") {
@@ -437,6 +442,17 @@ impl Config {
                 self.features.output_folding = parsed;
             }
         }
+
+        if let Ok(v) = jcode_env::var("JCODE_DECISIONS") {
+            if let Some(parsed) = parse_env_bool(&v) {
+                self.features.decisions = parsed;
+            }
+        }
+        if let Ok(v) = jcode_env::var("JCODE_DECISION_TIMEOUT_SECS")
+            && let Ok(parsed) = v.trim().parse::<u64>()
+        {
+            self.features.decision_timeout_secs = parsed;
+        }
         if let Ok(v) = jcode_env::var("JCODE_UPDATE_CHANNEL")
             && let Some(channel) = UpdateChannel::parse(&v)
         {
@@ -521,6 +537,20 @@ impl Config {
         if let Ok(v) = jcode_env::var("JCODE_MEMORY_SIDECAR_ENABLED") {
             if let Some(parsed) = parse_env_bool(&v) {
                 self.agents.memory_sidecar_enabled = parsed;
+            }
+        }
+        if let Ok(v) = jcode_env::var("JCODE_MEMORY_SIDECAR_BACKEND") {
+            let trimmed = v.trim();
+            self.agents.memory_sidecar_backend = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Ok(v) = jcode_env::var("JCODE_MEMORY_SIDECAR_FALLBACK") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.agents.memory_sidecar_fallback = trimmed.to_string();
             }
         }
         if let Ok(v) = jcode_env::var("JCODE_MEMORY_EMBEDDING_BACKEND") {

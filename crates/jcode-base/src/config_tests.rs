@@ -1471,7 +1471,8 @@ fn load_for_update_rejects_malformed_config() {
     let path = Config::path().expect("config path");
     std::fs::write(&path, "[providers.llmg-coding\n").expect("write malformed config");
 
-    let error = Config::load_for_update().expect_err("malformed config must stop a TUI save");
+    let error = Config::set_display_centered(true)
+        .expect_err("malformed config must stop a preference save");
     assert!(error.to_string().contains("Failed to parse config file"));
     assert_eq!(
         std::fs::read_to_string(path).expect("read config after failed load"),

@@ -41,6 +41,7 @@ fn model_picker_entry() -> crate::tui::PickerEntry {
         is_current: true,
         is_default: false,
         is_favorite: false,
+        is_memory_model: false,
         recommended: true,
         recommendation_rank: 0,
         usage_score: 0,
@@ -114,11 +115,44 @@ fn render_model_suggestions(
 }
 
 #[test]
+fn model_picker_hint_stays_one_row_at_narrow_widths() {
+    // UI chrome never wraps: at narrow widths the target hint must occupy a
+    // single logical row, truncated with an ellipsis instead of wrapping.
+    for (target, name) in [
+        (crate::tui::ModelPickerTarget::Current, "CURRENT"),
+        (crate::tui::ModelPickerTarget::Default, "DEFAULT"),
+        (crate::tui::ModelPickerTarget::Swarm, "SWARM"),
+        (crate::tui::ModelPickerTarget::Memory, "MEMORY"),
+    ] {
+        for width in [20u16, 40, 80] {
+            let mut state = model_picker_state();
+            state.model_picker_target = target;
+            let lines = render_inline_picker(&state, width, 12);
+            let hint_rows = lines.iter().filter(|line| line.contains("Ctrl+T")).count();
+            assert_eq!(
+                hint_rows,
+                1,
+                "target {name} at width {width} must render the hint on exactly one row:\n{}",
+                lines.join("\n")
+            );
+            let hint_row = lines
+                .iter()
+                .find(|line| line.contains("Ctrl+T"))
+                .expect("hint row with Ctrl+T");
+            assert!(
+                hint_row.chars().count() <= width as usize,
+                "target {name} hint must be truncated to the terminal width: {hint_row}"
+            );
+        }
+    }
+}
+
+#[test]
 fn model_suggestions_replace_box_above_input_in_preview_and_focused_modes() {
     for preview in [true, false] {
         let mut state = model_picker_state();
         state.inline_interactive_state.as_mut().unwrap().preview = preview;
-        assert_eq!(crate::tui::ui::inline_ui::inline_ui_height(&state), 0);
+        assert_eq!(crate::tui::ui::inline_ui::inline_ui_height(&state, 100), 0);
         let lines = render_model_suggestions(&state, 120, 20, 12);
         let text = lines.join("\n");
         assert!(text.contains("GPT-5.4"), "{text}");
@@ -197,7 +231,7 @@ fn model_suggestions_show_empty_filter_and_route_notices() {
 fn non_model_pickers_still_reserve_inline_panel_height() {
     let mut state = model_picker_state();
     state.inline_interactive_state.as_mut().unwrap().kind = crate::tui::PickerKind::Login;
-    assert!(crate::tui::ui::inline_ui::inline_ui_height(&state) > 0);
+    assert!(crate::tui::ui::inline_ui::inline_ui_height(&state, 100) > 0);
     assert!(
         render_model_suggestions(&state, 100, 20, 12)
             .iter()
@@ -230,7 +264,7 @@ fn model_suggestions_full_frame_keeps_composer_position() {
             }
         }
     }
-    let previous_ssh = std::env::var_os("JCODE_SSH_REMOTE");
+    let previous_ssh = jcode_env::var_os("JCODE_SSH_REMOTE");
     crate::env::remove_var("JCODE_SSH_REMOTE");
     let _restore_ssh = RestoreSshRemote(previous_ssh);
     let _lock = viewport_snapshot_test_lock();
@@ -277,7 +311,11 @@ fn model_suggestions_show_focused_filter_and_route_focus() {
     let picker = state.inline_interactive_state.as_mut().unwrap();
     picker.filter = "gpt".to_string();
     picker.column = 1;
-    let lines = crate::tui::ui::inline_interactive_ui::model_suggestion_lines(picker, 10);
+    let lines = crate::tui::ui::inline_interactive_ui::model_suggestion_lines(
+        picker,
+        10,
+        Default::default(),
+    );
     let text = lines
         .iter()
         .map(ToString::to_string)
@@ -338,13 +376,19 @@ name = "Juno"
         "raw id should not be the visible row title:\n{text}"
     );
 
-    // Without the profile active the row falls back to the raw id.
+    // The row's own provider still resolves the configured label without the
+    // profile env marker: remote clients render the daemon's routes and never
+    // carry that marker, so dropping it must not fall back to the raw id.
     crate::env::remove_var("JCODE_NAMED_PROVIDER_PROFILE");
     let lines = render_inline_picker(&state, 80, 12);
     let text = lines.join("\n");
     assert!(
-        text.contains("vendor/my-model"),
-        "no active profile keeps the raw id:\n{text}"
+        text.contains("Juno"),
+        "row provider keeps the configured label:\n{text}"
+    );
+    assert!(
+        !text.contains("vendor/my-model"),
+        "raw id must stay hidden without the profile env marker:\n{text}"
     );
 
     if let Some(prev_home) = prev_home {

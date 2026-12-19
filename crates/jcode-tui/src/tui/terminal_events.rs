@@ -504,16 +504,7 @@ impl CsiTailGuard {
             && (body.starts_with(b"[") || body.iter().any(|&b| b == b';' || b == b'<'));
         self.disarm();
         let outcome = match self.parse_report(&body) {
-            Some(event) => {
-                if matches!(
-                    &event,
-                    Event::Key(KeyEvent { code: KeyCode::Esc, modifiers, kind: KeyEventKind::Press, .. })
-                        if modifiers.is_empty()
-                ) {
-                    self.esc_press_out = true;
-                }
-                GuardOutcome::Pass(vec![event])
-            }
+            Some(event) => GuardOutcome::Pass(vec![event]),
             None if report_shape => GuardOutcome::Drop,
             None => GuardOutcome::Pass(held),
         };
@@ -657,21 +648,19 @@ impl CsiTailGuard {
             None => (Self::csi_u_key(code, &modifiers), modifiers),
         };
         if kind == 3 {
-            // A split release report: its press half was the bare escape that
-            // armed this watch (only an unmodified Esc press arrives that
-            // way; every other press was delivered intact). If the press
-            // half was itself split, it was delivered and must not press
-            // again; the release clears the latch so a later press can.
+            // A release-only tap (`ESC [27;1:3u` with no press report
+            // before it) reconstructs the press; a real press half already
+            // delivered one, so the release is swallowed. (4837006853)
+            let esc = KeyCode::Esc;
             if code == 27 && mods == 1 && !self.esc_press_out {
-                self.esc_press_out = true;
                 return Some(Self::key_event(
-                    KeyCode::Esc,
+                    esc,
                     KeyModifiers::NONE,
                     KeyEventKind::Press,
                 ));
             }
             if code == 27 {
-                self.esc_press_out = false;
+                // Already pressed for this key: swallow the release.
                 return None;
             }
             // Other split release reports (e.g. Ctrl+Space `[32;5:3u`) must
@@ -679,6 +668,11 @@ impl CsiTailGuard {
             // on the release reaching `observe_voice_key_release`.
             let key = key?;
             return Some(Self::key_event(key, modifiers, KeyEventKind::Release));
+        }
+        if code == 27 && mods == 1 {
+            // A real split press half; arm the latch so its release is
+            // swallowed. (4837006853)
+            self.esc_press_out = true;
         }
         let kind = match kind {
             1 => KeyEventKind::Press,
@@ -690,8 +684,8 @@ impl CsiTailGuard {
     }
 
     /// Map a kitty `CSI u` codepoint to the crossterm `KeyCode` for keys that
-    /// can arrive split; functional codepoints (0xE000+) only arrive intact
-    /// and are dropped rather than mis-decoded.
+    /// can arrive split; functional codepoints (keypad block and the
+    /// private-use area U+E000..U+F8FF) only arrive intact and are dropped.
     fn csi_u_key(code: u32, modifiers: &KeyModifiers) -> Option<KeyCode> {
         match char::from_u32(code)? {
             '\x1b' => Some(KeyCode::Esc),
@@ -705,7 +699,10 @@ impl CsiTailGuard {
             }
             '\x7f' => Some(KeyCode::Backspace),
             _ if (57399..=57427).contains(&code) => Some(Self::keypad_or_arrow(code)),
-            ch if code < 0xE000 && !ch.is_control() => Some(KeyCode::Char(ch)),
+            // Kitty reserves U+E000..U+F8FF for functional keys: keep
+            // dropping those, but real text above the area must come through.
+            _ if (57344..=63743).contains(&code) => None,
+            ch if !ch.is_control() => Some(KeyCode::Char(ch)),
             _ => None,
         }
     }
@@ -798,6 +795,9 @@ struct RuntimeTheme {
     unfocused: bool,
     /// When the last user event was delivered. Color reports never count.
     last_input: Option<Instant>,
+    /// `/theme system` (or a custom theme) asked for a fresh background
+    /// query; the next poll must send it at once, even off the timer cadence.
+    requery_requested: bool,
 }
 
 impl RuntimeTheme {
@@ -869,6 +869,9 @@ impl RuntimeTheme {
         }
         if let Some(cache_query_at) = self.cache_query_at {
             at = at.min(cache_query_at);
+        }
+        if self.requery_requested {
+            return now;
         }
         if self.queries_enabled {
             at = at.min(
@@ -966,7 +969,12 @@ pub(super) fn request_initial_theme() {
 fn query_if_due(state: &mut RuntimeTheme, now: Instant, focused: bool) {
     state.queries_enabled = super::theme_detect::runtime_queries_enabled();
     if !state.queries_enabled {
+        state.requery_requested = false;
         return;
+    }
+    if state.requery_requested {
+        state.requery_requested = false;
+        state.last_query = None;
     }
     if state.cache_query_at.is_some_and(|at| now >= at) {
         state.cache_query_at = None;
@@ -1005,6 +1013,16 @@ fn write_background_query(state: &mut RuntimeTheme, now: Instant, passthrough: b
     {
         state.reports.expecting_until = Some(now + REPORT_TIMEOUT);
     }
+}
+
+/// Ask the event reader to re-query the terminal background on its next poll.
+/// The query and its reply then go through the one stdin reader that exists,
+/// never a second colorsaurus reader competing for keystrokes.
+pub(super) fn request_theme_requery() {
+    let mut state = runtime().lock().unwrap_or_else(|error| error.into_inner());
+    state.last_query = None;
+    state.cache_query_at = None;
+    state.requery_requested = true;
 }
 
 fn take_event(state: &mut RuntimeTheme) -> Option<Event> {
@@ -1914,6 +1932,30 @@ mod tests {
         ] {
             assert_eq!(parse_background_report(body), None, "{body}");
         }
+    }
+
+    #[test]
+    fn background_reports_apply_after_a_runtime_theme_pin_is_cleared() {
+        // `/theme dark` pins the mode; while pinned, a light report must not
+        // flip the theme (the user's explicit choice wins over detection).
+        crate::tui::theme_detect::set_runtime_theme_mode(ThemeMode::Dark);
+        let mut state = RuntimeTheme::default();
+        state.reports.mode = Some(ThemeMode::Light);
+        assert!(!state.apply_background());
+        assert_eq!(jcode_tui_style::theme_mode(), ThemeMode::Dark);
+
+        // `/theme system` clears the pin and re-enables detection; the
+        // report that lands after the requery must apply again.
+        crate::tui::theme_detect::refresh_theme_mode_now();
+        assert!(crate::tui::theme_detect::auto_theme_enabled());
+        state.reports.mode = Some(ThemeMode::Light);
+        assert!(state.apply_background());
+        assert_eq!(jcode_tui_style::theme_mode(), ThemeMode::Light);
+        assert!(state.reports.mode.is_none(), "report must be consumed");
+
+        // Restore a pinned dark mode so this test does not leak a Light mode
+        // into theme-sensitive tests that run later in the same binary.
+        crate::tui::theme_detect::set_runtime_theme_mode(ThemeMode::Dark);
     }
 }
 

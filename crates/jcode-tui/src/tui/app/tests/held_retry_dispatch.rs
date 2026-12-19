@@ -351,6 +351,37 @@ fn held_retry_failed_write_at_limit_restores_draft_and_images() {
     );
 }
 
+/// A disconnect kills the daemon-side reply channel for a pending
+/// ask_user question: if the turn finishes while the TUI is disconnected, the
+/// restored History does not clear the chooser and the stale chooser keeps
+/// the input locked forever. handle_disconnect must drop the visible chooser
+/// and every queued question.
+#[test]
+fn remote_disconnect_drops_pending_decision_and_queue() {
+    let mut app = create_test_app();
+    let visible = crate::tui::app::PendingDecision {
+        request_id: "decision-visible".to_string(),
+        question: "Deploy now?".to_string(),
+        options: vec![("Deploy".to_string(), None)],
+        selected: 0,
+        answer_draft: String::new(),
+    };
+    let mut queued = visible.clone();
+    queued.request_id = "decision-queued".to_string();
+    app.pending_decision = Some(visible);
+    app.pending_decision_queue.push_back(queued);
+    let mut state = remote::RemoteRunState::default();
+    remote::handle_disconnect(&mut app, &mut state, None);
+    assert!(
+        app.pending_decision.is_none(),
+        "the stale chooser must not survive onto the replacement connection"
+    );
+    assert!(
+        app.pending_decision_queue.is_empty(),
+        "queued questions die with the connection that carried them"
+    );
+}
+
 #[test]
 fn serverless_reconnect_exhausted_restores_unsent_draft_without_fallback() {
     use crate::network_retry::SERVERLESS_RECONNECT_EXHAUSTED;
@@ -371,6 +402,7 @@ fn serverless_reconnect_exhausted_restores_unsent_draft_without_fallback() {
             raw_input: draft.into(),
             expanded: "Expanded instructions [image 1]".into(),
             images: images.clone(),
+            file_chips: Vec::new(),
         },
     ))
     .unwrap();
@@ -416,6 +448,7 @@ fn remote_disconnect_releases_unconfirmed_switch_and_restores_waiting_prompt() {
             app.pending_prompt_after_model_switch = Some(input::PreparedInput {
                 raw_input: "use the selected model [image 1]".to_string(),
                 expanded: "expanded prompt for selected model".to_string(),
+                file_chips: Vec::new(),
                 images: vec![image.clone()],
             });
             let mut state = remote::RemoteRunState::default();

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Sends a `poke` runtime command and waits for its matching result. Reader
-/// ownership is required: non-matching events are dropped.
+/// ownership is required: non-matching events are logged and discarded.
 pub(super) async fn exchange_poke_control(
     session: &DaemonSession,
     arg: Option<String>,
@@ -29,9 +29,6 @@ pub(super) async fn exchange_poke_control(
                 message,
                 ..
             } if event_id == id => anyhow::bail!(message),
-            // This reader-owner window spans the whole poke exchange, so any
-            // event not addressed to our request id would otherwise vanish
-            // silently (e.g. bg-task notifications between turns).
             ServerEvent::Notification { message, .. } => {
                 crate::logging::warn(&format!(
                     "ACP poke exchange dropped notification: {message}"
@@ -46,12 +43,7 @@ pub(super) async fn exchange_poke_control(
 
 impl AcpRuntime {
     /// A poke exchange on an idle session can hit a socket that died with a
-    /// daemon restart, the same way `with_reconnect` handles other slash
-    /// commands. On a disconnect, reattach the session (the daemon preserves
-    /// sessions across restarts), then report the original failure: a bare
-    /// `/poke` or `/poke continue` may already have started a follow-up turn
-    /// on the daemon side before the connection dropped, so only the
-    /// idempotent controls (`status`, `off`, `stop`, `pause`) are retried.
+    /// daemon restart. Retry only idempotent controls after reattaching.
     pub(super) async fn exchange_poke_control_reconnecting(
         &self,
         session: &DaemonSession,
@@ -75,12 +67,47 @@ impl AcpRuntime {
         }
     }
 
-    /// Stream a follow-up turn the daemon launched for a poke control, under
-    /// the same rpc id and prompt id. A `session/cancel` that arrived while the
-    /// poke exchange owned the reader is preserved here: the daemon already saw
-    /// the cancel, so the pending turn reports cancelled instead of wiping the
-    /// user's request. The flag stays cleared for genuinely new turns, where
-    /// `run_prompt` resets it before sending the prompt.
+    pub(super) async fn run_poke_command(
+        &self,
+        rpc_id: Value,
+        session: Arc<DaemonSession>,
+        arg: Option<String>,
+    ) -> Result<()> {
+        session.cancel_requested.store(false, Ordering::SeqCst);
+        let (prompt_id, data, message) =
+            match self.exchange_poke_control_reconnecting(&session, arg).await {
+                Ok(result) => result,
+                Err(err) => {
+                    self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                        .await?;
+                    cleanup_prompt_state(&session).await;
+                    self.log_poke_drain_failure(self.drain_queued_poke_commands(&session).await);
+                    return Ok(());
+                }
+            };
+
+        self.write_notification(
+            "session/update",
+            json!({
+                "sessionId": session.session_id,
+                "update": agent_message_chunk(message),
+            }),
+        )
+        .await?;
+
+        if data.get("started").and_then(Value::as_bool) != Some(true) {
+            self.write_result(rpc_id, prompt_response("end_turn", &TurnUsage::default()))
+                .await?;
+            cleanup_prompt_state(&session).await;
+            self.log_poke_drain_failure(self.drain_queued_poke_commands(&session).await);
+            return Ok(());
+        }
+
+        self.settle_poke_followup(&session, rpc_id, prompt_id).await
+    }
+
+    /// Stream a follow-up turn the daemon launched for a poke control under
+    /// the same ACP request and daemon prompt ids.
     pub(super) async fn settle_poke_followup(
         &self,
         session: &DaemonSession,
@@ -88,15 +115,72 @@ impl AcpRuntime {
         prompt_id: u64,
     ) -> Result<()> {
         if session.cancel_requested.load(Ordering::SeqCst) {
-            crate::logging::info("ACP: honouring a cancel that arrived during the poke exchange");
             self.write_result(rpc_id, prompt_response("cancelled", &TurnUsage::default()))
                 .await?;
             cleanup_prompt_state(session).await;
-            let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
+            self.log_poke_drain_failure(Box::pin(self.drain_queued_poke_commands(session)).await);
             return Ok(());
         }
         *session.active_prompt_id.lock().await = Some(prompt_id);
         self.stream_turn_until_done(session, rpc_id, prompt_id)
             .await
+    }
+
+    pub(super) fn log_poke_drain_failure(&self, result: Result<()>) {
+        if let Err(err) = result {
+            crate::logging::warn(&format!(
+                "ACP: settling queued poke controls failed: {err:#}"
+            ));
+        }
+    }
+
+    /// Replay controls queued while another prompt owned the session reader.
+    pub(super) async fn drain_queued_poke_commands(&self, session: &DaemonSession) -> Result<()> {
+        loop {
+            let entry = session.queued_poke_commands.lock().await.pop_front();
+            let Some((rpc_id, arg)) = entry else {
+                return Ok(());
+            };
+            if session
+                .prompt_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                session
+                    .queued_poke_commands
+                    .lock()
+                    .await
+                    .push_front((rpc_id, arg));
+                return Ok(());
+            }
+            match self.exchange_poke_control_reconnecting(session, arg).await {
+                Ok((prompt_id, data, message)) => {
+                    self.write_notification(
+                        "session/update",
+                        json!({
+                            "sessionId": session.session_id,
+                            "update": agent_message_chunk(message),
+                        }),
+                    )
+                    .await?;
+                    if data.get("started").and_then(Value::as_bool) == Some(true) {
+                        self.settle_poke_followup(session, rpc_id, prompt_id)
+                            .await?;
+                    } else {
+                        self.write_result(
+                            rpc_id,
+                            prompt_response("end_turn", &TurnUsage::default()),
+                        )
+                        .await?;
+                        cleanup_prompt_state(session).await;
+                    }
+                }
+                Err(err) => {
+                    self.write_error_value(rpc_id, JSONRPC_SERVER_ERROR, format!("{err:#}"))
+                        .await?;
+                    cleanup_prompt_state(session).await;
+                }
+            }
+        }
     }
 }

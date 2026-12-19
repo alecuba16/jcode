@@ -318,7 +318,7 @@ pub async fn claim_feedback_invitation(session: &str) -> Result<bool> {
             url.trim_end_matches('/')
         ))
         .timeout(Duration::from_secs(10))
-        .header(GRANT_HEADER, lifecycle.grant(&provider).await?);
+        .header(GRANT_HEADER, lifecycle.grant_for(&provider).await?);
     Ok(request.send().await?.error_for_status()?.json().await?)
 }
 
@@ -503,13 +503,11 @@ impl crate::provider::Provider for ServerlessGatewayProvider {
                 && crate::config::config()
                     .provider
                     .anthropic_retry_recoverable_rate_limits);
-        // The grant is provider-bound; a set_model switch to another
-        // provider must exchange a matching grant for that turn.
+        let grant_lifecycle = self.grant_lifecycle.clone();
         let grant = match &self.grant_lifecycle {
-            Some(lifecycle) => lifecycle.grant(&selection.provider).await?,
+            Some(lifecycle) => lifecycle.grant_for(&selection.provider).await?,
             None => self.grant.clone(),
         };
-        let grant_lifecycle = self.grant_lifecycle.clone();
         // Application affinity is bound by set_session_id. A provider resume token
         // is not a local session id and must never select an execution workspace.
         let execution = self.execution.clone();

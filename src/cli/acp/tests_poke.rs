@@ -586,6 +586,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -681,6 +683,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -747,6 +751,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();

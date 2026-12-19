@@ -38,6 +38,8 @@ mod menubar;
 mod power;
 mod session;
 pub use session::{HibernationMode, SessionConfig};
+mod memory_optimize;
+pub use memory_optimize::MemoryOptimizeConfig;
 pub use {
     display::{DisplayConfig, ResumeOpenElsewhere, ResumeTimeMode},
     menubar::MenubarConfig,
@@ -666,10 +668,20 @@ pub struct NamedProviderModelConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_effort: Option<String>,
-    /// Human-friendly display name shown in the `/model` picker instead of the
-    /// raw model id. Mirrors opencode's per-model `name` field.
-    #[serde(default, alias = "name", skip_serializing_if = "Option::is_none")]
+    /// Short model label shown in the picker. Requests still use `id`; `name`,
+    /// `display-name`, and `label` are accepted as configuration aliases.
+    #[serde(
+        default,
+        alias = "name",
+        alias = "display-name",
+        alias = "label",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
+    /// Programmatic compatibility field for callers constructing this config.
+    /// TOML `name` values are deserialized into `display_name` instead.
+    #[serde(skip)]
+    pub name: Option<String>,
     #[serde(
         default,
         alias = "context_limit",
@@ -705,16 +717,6 @@ pub struct NamedProviderModelConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_map: Option<ReasoningEffortMapConfig>,
-    /// Short label shown in the model picker instead of the raw id. Purely
-    /// cosmetic: requests still send `id`, and filtering matches both spellings.
-    #[serde(
-        default,
-        alias = "display_name",
-        alias = "display-name",
-        alias = "label",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -888,6 +890,12 @@ pub struct AgentsConfig {
     #[serde(default = "default_memory_jev_threshold")]
     pub memory_jev_threshold: f32,
     /// Optional model override for memory extraction only, never recall.
+    ///
+    /// When `memory_sidecar_backend` is unset ("auto"), this is only used for
+    /// OpenAI or Claude models; any other value falls back to auto-select. When
+    /// `memory_sidecar_backend = "provider"`, this model is passed to the active
+    /// provider via `set_model` before `complete_simple`, so the sidecar uses the
+    /// model you specify instead of the provider's default.
     pub memory_model: Option<String>,
     /// Optional reasoning effort override for the memory extraction sidecar
     /// (`"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, ...).
@@ -895,6 +903,36 @@ pub struct AgentsConfig {
     /// `output_config` effort (model-dependent), or the live provider's effort
     /// knob. Leave unset for the per-model default.
     pub memory_effort: Option<String>,
+    /// Explicit backend selection for the memory sidecar.
+    ///
+    /// - `"auto"` (default): auto-select OpenAI, then Claude, then the active
+    ///   provider, based on which credentials exist.
+    /// - `"openai"`: force the OpenAI Responses API backend (requires Codex
+    ///   credentials).
+    /// - `"claude"`: force the Claude Messages API backend (requires Claude
+    ///   credentials).
+    /// - `"provider"`: dispatch through the active agent provider via
+    ///   `complete_simple`. Works with any provider (Copilot, Gemini, Cursor,
+    ///   Bedrock, OpenRouter, custom OpenAI-compatible, etc.). Use this when
+    ///   you want the sidecar to use your main provider's model instead of
+    ///   OpenAI/Claude.
+    ///
+    /// Env override: `JCODE_MEMORY_SIDECAR_BACKEND`.
+    #[serde(default)]
+    pub memory_sidecar_backend: Option<String>,
+    /// Fallback behavior when no memory model is marked (neither at session
+    /// level nor in config).
+    ///
+    /// - `"openai_claude"` (default): try OpenAI, then Claude, then the active
+    ///   provider's current model. This preserves the legacy auto-select behavior.
+    /// - `"provider"`: use the active provider's current model directly, skipping
+    ///   the OpenAI/Claude credential checks.
+    /// - `"none"`: memory sidecar is disabled when no model is explicitly marked,
+    ///   preventing unintended use of a different model for memory.
+    ///
+    /// Env override: `JCODE_MEMORY_SIDECAR_FALLBACK`.
+    #[serde(default)]
+    pub memory_sidecar_fallback: String,
     /// Whether optional automatic memory extraction may use a text-generating
     /// sidecar. Recall always uses Jev and is independent of this setting.
     #[serde(default = "default_memory_sidecar_enabled")]
@@ -1419,6 +1457,14 @@ pub struct FeatureConfig {
     /// Fold large tool output once at capture; sent history stays frozen, so
     /// prompt caches stay valid (default: false).
     pub output_folding: bool,
+    /// Enable the ask_user decision chooser (default: true). When disabled,
+    /// ask_user never blocks: the tool tells the agent the chooser is off so
+    /// it asks in plain text instead.
+    pub decisions: bool,
+    /// How long ask_user waits for the user before auto-picking the first
+    /// option, in seconds. `0` (default) blocks forever until the user
+    /// answers, the client disconnects, or the turn is shut down.
+    pub decision_timeout_secs: u64,
     /// Update channel: "stable" (default), "preview" (v1 previews), or "main" (latest commits).
     pub update_channel: UpdateChannel,
     /// Run sessions on the serverless runtime. `None` = never chose (off).
@@ -1440,6 +1486,8 @@ impl Default for FeatureConfig {
             persist_memory_injections: false,
             kv_cache_miss_notices: true,
             output_folding: false,
+            decisions: true,
+            decision_timeout_secs: 0,
             update_channel: UpdateChannel::default(),
             serverless: None,
         }
@@ -1456,6 +1504,8 @@ pub struct ProviderConfig {
     pub default_model: Option<String>,
     /// Default provider to use (claude|openai|copilot|openrouter)
     pub default_provider: Option<String>,
+    /// Persist user-initiated model switches back to config.toml so new sessions use them.
+    pub persist_model_switch: bool,
     /// Explicit OpenAI effort override. Unset selects persistent where supported, otherwise low if available.
     pub openai_reasoning_effort: Option<String>,
     /// Reasoning effort for Anthropic Messages API output_config (none|low|medium|high|xhigh; max aliases to strongest supported)
@@ -1590,6 +1640,7 @@ impl Default for ProviderConfig {
         Self {
             default_model: None,
             default_provider: None,
+            persist_model_switch: true,
             openai_reasoning_effort: None,
             anthropic_reasoning_effort: Some("low".to_string()),
             anthropic_cache_ttl_1h: true,
@@ -1882,6 +1933,55 @@ pub struct LaunchHotkeysConfig {
     /// Set true once auto-import has populated `entries`, so we only bake the
     /// per-repo mapping a single time and never clobber later user edits.
     pub imported: bool,
+}
+
+/// Default base refresh TTL for the `@file` mention index, in seconds.
+pub const DEFAULT_FILE_MENTION_REFRESH_TTL_SECS: u64 = 30;
+/// Default maximum number of suggestions shown in the `@file` popover.
+pub const DEFAULT_FILE_MENTION_MAX_RESULTS: usize = 15;
+/// Default cap on indexed files per workspace.
+pub const DEFAULT_FILE_MENTION_MAX_FILES: usize = 5_000;
+
+fn default_file_mention_refresh_ttl_secs() -> u64 {
+    DEFAULT_FILE_MENTION_REFRESH_TTL_SECS
+}
+
+fn default_file_mention_max_results() -> usize {
+    DEFAULT_FILE_MENTION_MAX_RESULTS
+}
+
+fn default_file_mention_max_files() -> usize {
+    DEFAULT_FILE_MENTION_MAX_FILES
+}
+
+/// Configuration for the `@file` mention picker (at-file completions).
+///
+/// Controls index refresh cadence and result-set sizing. All values are
+/// optional tuning knobs; every field falls back to the built-in default when
+/// unset, and zero values are treated as "use the default" by the consumers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileMentionConfig {
+    /// Base index refresh TTL in seconds. Large workspaces use a multiple of
+    /// this value so expensive rebuilds happen less often.
+    #[serde(default = "default_file_mention_refresh_ttl_secs")]
+    pub refresh_ttl_secs: u64,
+    /// Maximum suggestions returned per query (popover list size).
+    #[serde(default = "default_file_mention_max_results")]
+    pub max_results: usize,
+    /// Maximum files collected into the per-workspace index (safety cap).
+    #[serde(default = "default_file_mention_max_files")]
+    pub max_files: usize,
+}
+
+impl Default for FileMentionConfig {
+    fn default() -> Self {
+        Self {
+            refresh_ttl_secs: DEFAULT_FILE_MENTION_REFRESH_TTL_SECS,
+            max_results: DEFAULT_FILE_MENTION_MAX_RESULTS,
+            max_files: DEFAULT_FILE_MENTION_MAX_FILES,
+        }
+    }
 }
 
 #[cfg(test)]

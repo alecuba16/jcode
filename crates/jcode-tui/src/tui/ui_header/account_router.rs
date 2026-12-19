@@ -421,5 +421,9 @@ fn detail(state: impl Into<CredentialStatus>, label: String, selected: bool) -> 
 }
 
 #[cfg(test)]
+#[path = "account_router_info_tests.rs"]
+mod info_display_tests;
+
+#[cfg(test)]
 #[path = "account_router_tests.rs"]
 mod tests;

@@ -11,8 +11,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc};
 
-pub(super) const POKE_QUEUE_CAP: usize = 8;
-
 /// The daemon socket reached EOF, for example because the shared daemon
 /// exited or reloaded. Kept distinct from request-level errors reported by a
 /// live daemon so callers can reattach the session instead of failing for
@@ -38,6 +36,8 @@ pub(super) fn is_daemon_disconnect(err: &anyhow::Error) -> bool {
 }
 
 pub(super) type PumpedEvent = Result<ServerEvent, String>;
+
+pub(super) const POKE_QUEUE_CAP: usize = 8;
 
 /// Start the read pump for a fresh daemon connection, returning the event
 /// receiver its session (or a reattach) will consume.

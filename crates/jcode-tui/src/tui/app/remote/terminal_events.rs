@@ -69,8 +69,15 @@ pub(in crate::tui::app) async fn apply_terminal_event<B: Backend>(
                 if let Some(selection) = app.pending_route_selection.take() {
                     app.cancel_pending_provider_failover("Provider auto-switch canceled");
                     app.pending_model_switch = None;
-                    match remote.set_route_selection(selection.clone()).await {
+                    // Manual route selections persist the confirmed model as
+                    // the config default, but a fallback offer is a recovery
+                    // route, not a preference change: keep the saved default.
+                    let persist = app.pending_fallback_resend.is_none();
+                    match remote.set_route_selection(selection.clone(), persist).await {
                         Ok(id) => {
+                            // Manual fallback offers use unrestricted SetRoute,
+                            // but need the same exact acknowledgement fence as
+                            // automatic failover before releasing their resend.
                             if app.pending_fallback_resend.is_some() {
                                 app.pending_automatic_failover_route = Some(selection);
                                 app.pending_automatic_failover_request_id = Some(id);
@@ -81,6 +88,8 @@ pub(in crate::tui::app) async fn apply_terminal_event<B: Backend>(
                         }
                         Err(error) => {
                             app.pending_reasoning_effort = None;
+                            // A fallback-offer resend must not fire without its
+                            // route switch; drop it with the failed request.
                             if let Some(payload) = app.pending_fallback_resend.take() {
                                 app.restore_failover_payload(payload);
                             }
@@ -93,7 +102,7 @@ pub(in crate::tui::app) async fn apply_terminal_event<B: Backend>(
                     }
                 } else if let Some(spec) = app.pending_model_switch.take() {
                     app.cancel_pending_provider_failover("Provider auto-switch canceled");
-                    match remote.set_model(&spec).await {
+                    match remote.set_model(&spec, true).await {
                         Ok(_) => {
                             app.remote_model_switch_in_flight = true;
                             forward_pending_reasoning_effort(app, remote).await;

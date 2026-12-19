@@ -19,7 +19,7 @@ pub fn named_profile_model_label(profile_id: &str, model_id: &str) -> Option<Str
         .models
         .iter()
         .find(|model| model.id.trim() == model_id)
-        .and_then(|model| model.name.as_deref())
+        .and_then(|model| model.display_name.as_deref().or(model.name.as_deref()))
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .map(ToString::to_string)
@@ -32,8 +32,9 @@ pub fn named_profile_model_labels() -> HashMap<(String, String), String> {
     for (profile_id, profile) in crate::config::config().providers.iter() {
         for model in &profile.models {
             let Some(label) = model
-                .name
+                .display_name
                 .as_deref()
+                .or(model.name.as_deref())
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
             else {
@@ -161,6 +162,17 @@ pub fn openrouter_catalog_model_id(model: &str) -> Option<String> {
     let trimmed = model.trim();
     if trimmed.is_empty() {
         return None;
+    }
+
+    // A pinned spec (base@provider) means the base is what the catalog lists.
+    // Map the base to its catalog id and keep the pin verbatim, otherwise a
+    // '@'-containing name falls into the openrouter arm below and callers
+    // like default_model_selection_from_route re-append the same pin.
+    if let Some((base, pin)) = trimmed.rsplit_once('@')
+        && !pin.trim().is_empty()
+    {
+        let base_id = openrouter_catalog_model_id(base)?;
+        return Some(format!("{}@{}", base_id, pin));
     }
 
     match provider_for_model(trimmed) {

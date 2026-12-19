@@ -187,6 +187,10 @@ diff_mode = "inline"
 # Center all content by default (default: false)
 centered = false
 
+# TUI color theme: "auto"/"system" (detect terminal background), "light", "dark",
+# or a custom theme file name from ~/.jcode/themes/<name>.toml.
+theme = "auto"
+
 # Pin read images to a side pane (default: true)
 pin_images = true
 
@@ -340,7 +344,9 @@ prompt_entry_animation = true
 # copy_badge_alt_label = ""
 
 # Color theme: "auto" (query the terminal background), "dark", or "light".
-# Auto follows light/dark changes during the session (refreshes every 5 seconds).
+# "auto"/"system" detect the terminal background, and auto follows light/dark
+# changes during the session (refreshes every 5 seconds). A custom theme file
+# name loads from ~/.jcode/themes/<name>.toml.
 # theme = "auto"
 
 # Per-role color overrides. Every color the TUI renders is configurable: the
@@ -407,10 +413,16 @@ persist_memory_injections = false
 # (avoidable) reason: system prompt, tool set, or message prefix changed. These
 # should essentially never happen and indicate a prefix-cache bug.
 kv_cache_miss_notices = true
-# Fold large tool output before it enters session history. Runs once at capture
-# time and never rewrites already-sent messages, so provider prompt caches stay
-# valid. Off by default; enable with /fold on.
-output_folding = false
+# ask_user decision chooser: when the agent needs a decision it blocks the turn
+# and shows an inline chooser instead of guessing. Set false to disable: ask_user
+# then never blocks and the agent asks in plain text.
+# Env override: JCODE_DECISIONS
+decisions = true
+# How long ask_user waits for the user before auto-picking the first option,
+# in seconds. 0 (default) waits forever until the user answers, the client
+# disconnects, or the turn is shut down.
+# Env override: JCODE_DECISION_TIMEOUT_SECS
+decision_timeout_secs = 0
 # Update channel: "stable" (releases only) or "main" (latest commits on push)
 # Set to "main" for bleeding edge updates every time code is pushed
 update_channel = "stable"
@@ -1093,6 +1105,14 @@ mod tests {
             config.display.reasoning_display(),
             ReasoningDisplayMode::Full,
             "the shipped user config must keep the full reasoning trace visible"
+        );
+        assert!(
+            config.features.decisions,
+            "the template must ship the decision chooser enabled"
+        );
+        assert_eq!(
+            config.features.decision_timeout_secs, 0,
+            "the template must ship the default no-timeout decision chooser"
         );
     }
 

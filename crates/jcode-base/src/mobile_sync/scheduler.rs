@@ -81,7 +81,7 @@ impl Job {
         let mut sent = 0;
         let outcome = self.publish(target, &mut sent).await;
         timing.outcome = match outcome {
-            Outcome::Uploaded { .. } => "success",
+            Outcome::Uploaded(_) => "success",
             Outcome::Skipped(_) => "skipped_empty_or_debug",
             Outcome::Failed(_) => "error",
             Outcome::LoadError => "load_error",

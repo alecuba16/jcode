@@ -781,6 +781,27 @@ fn enqueue_soft_interrupt(
     source: SoftInterruptSource,
     client_id: Option<String>,
 ) -> bool {
+    if !enqueue_soft_interrupt_with_id(queue, content, images, urgent, source, client_id) {
+        return false;
+    }
+
+    if matches!(
+        source,
+        SoftInterruptSource::User | SoftInterruptSource::JarvisUser
+    ) {
+        crate::wait_registry::notify_user_input(session_id);
+    }
+    true
+}
+
+pub(super) fn enqueue_soft_interrupt_with_id(
+    queue: &SoftInterruptQueue,
+    content: String,
+    images: Vec<(String, String)>,
+    urgent: bool,
+    source: SoftInterruptSource,
+    client_id: Option<String>,
+) -> bool {
     let content_bytes = content.len();
     let content_chars = content.chars().count();
     if let Ok(mut pending) = queue.lock() {
@@ -801,13 +822,6 @@ fn enqueue_soft_interrupt(
             pending_before,
             pending.len()
         ));
-        drop(pending);
-        if matches!(
-            source,
-            SoftInterruptSource::User | SoftInterruptSource::JarvisUser
-        ) {
-            crate::wait_registry::notify_user_input(session_id);
-        }
         true
     } else {
         crate::logging::warn(&format!(

@@ -3,6 +3,20 @@ mod replay {
     use super::*;
 
     #[test]
+    fn second_split_escape_tap_after_expiry_still_presses() {
+        let _lock = guard_test_lock();
+        // A release-only tap never arms the latch, so a second tap must
+        // press again. (4837006853)
+        let mut guard = CsiTailGuard::default();
+        let now = Instant::now();
+        let tap = |g: &mut CsiTailGuard| feed_guard_split_tail(g, escape(), b"[27;1:3u", now);
+        assert_eq!(tap(&mut guard), vec![escape()]);
+        assert!(!guard.esc_press_out, "release-only taps never arm the latch");
+        let second = tap(&mut guard);
+        assert_eq!(second, vec![escape()], "second tap must not be swallowed");
+    }
+
+    #[test]
     fn typing_right_after_a_completed_report_is_replayed() {
         let _lock = guard_test_lock();
         // `2x` queued behind a burst: the digit alone is not a report
@@ -46,5 +60,19 @@ mod replay {
             other => panic!("expected typing to replay, got {other:?}"),
         }
         assert_eq!(delivered, vec![Event::FocusLost, press('1'), press('M')]);
+    }
+
+    #[test]
+    fn split_high_unicode_press_report_reaches_the_composer() {
+        let _lock = guard_test_lock();
+        // Split Alt+fullwidth-Ａ (`[65313;3u`): U+FF21 is above the
+        // functional private-use range, so it is real text, not a drop.
+        let mut guard = CsiTailGuard::default();
+        let now = Instant::now();
+        let delivered = feed_guard_split_tail(&mut guard, escape(), b"[65313;3u", now);
+        assert_eq!(
+            delivered,
+            vec![Event::Key(KeyEvent::new(KeyCode::Char('\u{ff21}'), KeyModifiers::ALT))]
+        );
     }
 }

@@ -470,7 +470,9 @@ impl Provider for CountingModelRoutesProvider {
 
 #[test]
 fn test_subagent_model_large_catalog_uses_cached_searchable_picker() {
-    // Enter confirms a SubagentModelChoice, which persists the session under
+    // with_temp_jcode_home clears ambient named-profile env and uses a private
+    // home, so the counting provider stays the only route source. Enter
+    // confirms a SubagentModelChoice, which persists the session under
     // JCODE_HOME; keep that write inside a private home.
     with_temp_jcode_home(|| {
         // The helper clears env + persisted UI state but not the render-state
@@ -1135,8 +1137,6 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
     // to leak into this one through the process-global bus. Pin a private
     // home under the env lock.
     with_temp_jcode_home(|| {
-        ensure_test_jcode_home_if_unset();
-        clear_persisted_test_ui_state();
         crate::tui::ui::clear_test_render_state_for_tests();
 
         let refreshes = StdArc::new(AtomicUsize::new(0));
@@ -1184,22 +1184,22 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
         }
     });
 
-        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            set_model_attempts.load(Ordering::SeqCst),
-            0,
-            "local refresh failure must not try to switch models from an unavailable catalog"
-        );
-        assert!(activity.message.contains("Saved credentials are active"));
-        assert!(
-            activity
-                .message
-                .contains("server auth-change catalog refresh")
-        );
-        assert!(activity.message.contains("fixture refresh failed"));
-        assert!(!activity.message.contains("Login: failed"));
-        assert!(!activity.message.contains("Unable to sign in"));
-        assert!(!activity.message.contains("did not switch models"));
+    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        set_model_attempts.load(Ordering::SeqCst),
+        0,
+        "local refresh failure must not try to switch models from an unavailable catalog"
+    );
+    assert!(activity.message.contains("Saved credentials are active"));
+    assert!(
+        activity
+            .message
+            .contains("server auth-change catalog refresh")
+    );
+    assert!(activity.message.contains("fixture refresh failed"));
+    assert!(!activity.message.contains("Login: failed"));
+    assert!(!activity.message.contains("Unable to sign in"));
+    assert!(!activity.message.contains("did not switch models"));
     });
 }
 
@@ -1209,8 +1209,6 @@ fn test_model_picker_opens_simplified_state_before_async_routes_complete() {
     // tests; hold the env lock so the async rebuild is never dropped for a
     // mid-load signature change.
     with_temp_jcode_home(|| {
-        ensure_test_jcode_home_if_unset();
-        clear_persisted_test_ui_state();
         crate::tui::ui::clear_test_render_state_for_tests();
 
         let calls = StdArc::new(AtomicUsize::new(0));
@@ -2134,6 +2132,7 @@ fn test_model_picker_filter_text_includes_provider_and_method() {
         is_current: false,
         is_default: false,
         is_favorite: false,
+        is_memory_model: false,
         recommended: false,
         recommendation_rank: usize::MAX,
         usage_score: 0,

@@ -23,6 +23,7 @@ impl App {
         registry: Registry,
         mut session: Session,
     ) -> Self {
+        crate::tui::theme_detect::apply_configured_palette();
         let skills = Arc::new(SkillRegistry::default());
         // Remote and replay clients never connect MCP servers locally (the
         // server owns them), so skip parsing ~/.claude.json and friends on the
@@ -33,6 +34,9 @@ impl App {
         session.initialize_provider(provider.as_ref());
         let display = config().display.clone();
         let features = config().features.clone();
+        let mcp_config = crate::mcp::McpConfig::load_for_dir(
+            session.working_dir.as_deref().map(std::path::Path::new),
+        );
         let autoreview_enabled = session
             .autoreview_enabled
             .unwrap_or(config().autoreview.enabled);
@@ -82,6 +86,8 @@ impl App {
             messages: Vec::new(),
             session,
             agent_models_global_scope: false,
+            pending_agent_model_selection: None,
+            model_picker_target: ModelPickerTarget::Current,
             pending_agent_model_request_id: None,
             display_messages: Vec::new(),
             display_messages_version: 0,
@@ -99,6 +105,8 @@ impl App {
             command_suggestions_cache: RefCell::new(None),
             command_suggestions_epoch: std::cell::Cell::new(0),
             cursor_pos: 0,
+            file_mention_cache: RefCell::new(crate::tui::app::file_mention::FileMentionCache::new()),
+            file_chips: Vec::new(),
             scroll_offset: 0,
             auto_scroll_paused: false,
             active_skill: None,
@@ -136,6 +144,7 @@ impl App {
             scheduled_reload_recoveries: HashSet::new(),
             reload_recovery_dispatch_pending: false,
             status: ProcessingStatus::default(),
+            last_osc_state: None,
             subagent_status: None,
             batch_progress: None,
             processing_started: None,
@@ -164,6 +173,8 @@ impl App {
             automatic_failover_stopped: false,
             pending_fallback_offer: None,
             local_resume_offer: None,
+            pending_decision: None,
+            pending_decision_queue: std::collections::VecDeque::new(),
             pending_fallback_resend: None,
             pending_merge_offer: None,
             session_save_pending: false,
@@ -176,6 +187,7 @@ impl App {
             last_resize_redraw: None,
             resize_redraw_pending: false,
             mcp_server_names: Vec::new(),
+            mcp_config,
             connection_phase_started: None,
             stream_buffer: StreamBuffer::new(),
             thinking_start: None,
@@ -314,6 +326,7 @@ impl App {
             resume_session_id: None,
             requested_exit_code: None,
             memory_enabled: features.memory,
+            memory_optimize_enabled: None,
             autoreview_enabled,
             autojudge_enabled,
             improve_mode,
@@ -405,6 +418,7 @@ impl App {
             pending_reasoning_effort: None,
             suppress_next_reasoning_effort_message: false,
             remote_model_switch_in_flight: false,
+            pending_model_config_persist: None,
             pending_prompt_after_model_switch: None,
             pending_prompt_before_history: None,
             pending_startup_prompt_echo: None,
@@ -479,6 +493,7 @@ impl App {
             runtime_memory_log,
             idle_heap_release: Default::default(),
             idle_hibernation: Default::default(),
+            memory_optimize: Default::default(),
             client_binary_mtime: std::env::current_exe()
                 .ok()
                 .filter(|p| !crate::build::is_dynamic_loader_path(p))
@@ -490,6 +505,7 @@ impl App {
             last_stream_error: None,
             last_submitted_input: None,
             restored_failed_input: None,
+            last_submitted_file_chips: None,
             reload_info: Vec::new(),
             debug_trace: DebugTrace::new(),
             streaming_md_renderer: RefCell::new(IncrementalMarkdownRenderer::new(None)),
@@ -537,6 +553,7 @@ impl App {
     }
 
     pub fn new(provider: Arc<dyn Provider>, registry: Registry) -> Self {
+        crate::tui::theme_detect::apply_configured_palette();
         let t0 = std::time::Instant::now();
         let skills = SkillRegistry::shared_snapshot();
         let t_skills = t0.elapsed();
@@ -547,6 +564,9 @@ impl App {
         session.ensure_initial_session_context_message();
         let display = config().display.clone();
         let features = config().features.clone();
+        let mcp_config = crate::mcp::McpConfig::load_for_dir(
+            session.working_dir.as_deref().map(std::path::Path::new),
+        );
         let autoreview_enabled = session
             .autoreview_enabled
             .unwrap_or(config().autoreview.enabled);
@@ -632,6 +652,8 @@ impl App {
             messages: Vec::new(),
             session,
             agent_models_global_scope: false,
+            pending_agent_model_selection: None,
+            model_picker_target: ModelPickerTarget::Current,
             pending_agent_model_request_id: None,
             display_messages: Vec::new(),
             display_messages_version: 0,
@@ -649,6 +671,8 @@ impl App {
             command_suggestions_cache: RefCell::new(None),
             command_suggestions_epoch: std::cell::Cell::new(0),
             cursor_pos: 0,
+            file_mention_cache: RefCell::new(crate::tui::app::file_mention::FileMentionCache::new()),
+            file_chips: Vec::new(),
             scroll_offset: 0,
             auto_scroll_paused: false,
             active_skill: None,
@@ -686,6 +710,7 @@ impl App {
             scheduled_reload_recoveries: HashSet::new(),
             reload_recovery_dispatch_pending: false,
             status: ProcessingStatus::default(),
+            last_osc_state: None,
             subagent_status: None,
             batch_progress: None,
             processing_started: None,
@@ -714,6 +739,8 @@ impl App {
             automatic_failover_stopped: false,
             pending_fallback_offer: None,
             local_resume_offer: None,
+            pending_decision: None,
+            pending_decision_queue: std::collections::VecDeque::new(),
             pending_fallback_resend: None,
             pending_merge_offer: None,
             session_save_pending: false,
@@ -726,6 +753,7 @@ impl App {
             last_resize_redraw: None,
             resize_redraw_pending: false,
             mcp_server_names: Vec::new(), // Vec<(name, tool_count)>
+            mcp_config,
             connection_phase_started: None,
             stream_buffer: StreamBuffer::new(),
             thinking_start: None,
@@ -864,6 +892,7 @@ impl App {
             resume_session_id: None,
             requested_exit_code: None,
             memory_enabled: features.memory,
+            memory_optimize_enabled: None,
             autoreview_enabled,
             autojudge_enabled,
             improve_mode,
@@ -955,6 +984,7 @@ impl App {
             pending_reasoning_effort: None,
             suppress_next_reasoning_effort_message: false,
             remote_model_switch_in_flight: false,
+            pending_model_config_persist: None,
             pending_prompt_after_model_switch: None,
             pending_prompt_before_history: None,
             pending_startup_prompt_echo: None,
@@ -1029,6 +1059,7 @@ impl App {
             runtime_memory_log,
             idle_heap_release: Default::default(),
             idle_hibernation: Default::default(),
+            memory_optimize: Default::default(),
             client_binary_mtime: std::env::current_exe()
                 .ok()
                 .filter(|p| !crate::build::is_dynamic_loader_path(p))
@@ -1040,6 +1071,7 @@ impl App {
             last_stream_error: None,
             last_submitted_input: None,
             restored_failed_input: None,
+            last_submitted_file_chips: None,
             reload_info: Vec::new(),
             debug_trace: DebugTrace::new(),
             streaming_md_renderer: RefCell::new(IncrementalMarkdownRenderer::new(None)),

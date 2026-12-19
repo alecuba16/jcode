@@ -465,12 +465,12 @@ async fn handle_connection(
         client.flush().await?;
         return Ok(());
     }
-    if let Some(req_prov) = requested_provider.as_deref()
-        && TenantSecretVault::base_provider(req_prov) != TenantSecretVault::base_provider(&provider)
-    {
+    // Strict slot auth first: the header may only name the granted provider or
+    // one of its numbered accounts. Only then does the vault refresh and
+    // forward the secret bound to that slot.
+    let Some(upstream_slot) = credential_slot(&provider, requested_provider.as_deref()) else {
         return write_error(&mut client, "403 Forbidden", "provider mismatch").await;
-    }
-    let upstream_slot = requested_provider.as_deref().unwrap_or(&provider);
+    };
     let Ok(secret) = vault.refreshed_secret(&tenant_key, upstream_slot).await else {
         return write_error(
             &mut client,
@@ -517,6 +517,8 @@ mod tests {
                 tokio::spawn(async move {
                     let mut reader = BufReader::new(&mut sock);
                     let mut auth = String::new();
+                    let mut saw_te = false;
+                    let mut content_length = 0usize;
                     loop {
                         let mut line = String::new();
                         if reader.read_line(&mut line).await.unwrap_or(0) == 0
@@ -525,18 +527,33 @@ mod tests {
                         {
                             break;
                         }
-                        if let Some((k, v)) = line.split_once(':')
-                            && k.trim().eq_ignore_ascii_case("authorization")
-                        {
-                            auth = v.trim().to_string();
+                        if let Some((k, v)) = line.split_once(':') {
+                            let key = k.trim().to_ascii_lowercase();
+                            if key == "authorization" {
+                                auth = v.trim().to_string();
+                            }
+                            if key == "transfer-encoding" {
+                                saw_te = true;
+                            }
+                            if key == "content-length" {
+                                content_length = v.trim().parse().unwrap_or(0);
+                            }
                         }
                     }
+                    let mut body = vec![0u8; content_length];
+                    if content_length > 0 {
+                        let _ = reader.read_exact(&mut body).await;
+                    }
                     drop(reader);
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{auth}",
-                        auth.len()
-                    );
-                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let mut resp = format!(
+                        "HTTP/1.1 200 OK\r\nX-Jcode-Saw-Te: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        if saw_te { "yes" } else { "no" },
+                        auth.len() + body.len()
+                    )
+                    .into_bytes();
+                    resp.extend_from_slice(auth.as_bytes());
+                    resp.extend_from_slice(&body);
+                    let _ = sock.write_all(&resp).await;
                     let _ = sock.flush().await;
                 });
             }
@@ -549,7 +566,7 @@ mod tests {
         grant: Option<&str>,
         provider: Option<&str>,
     ) -> String {
-        send_raw_proxy_request(proxy, grant, provider, "Content-Length: 0\r\n").await
+        send_raw_proxy_request(proxy, grant, provider, "", &[]).await
     }
 
     /// Issue a raw request with caller-controlled extra headers, to exercise
@@ -559,6 +576,7 @@ mod tests {
         grant: Option<&str>,
         provider: Option<&str>,
         extra_headers: &str,
+        body: &[u8],
     ) -> String {
         let mut sock = TcpStream::connect(proxy).await.unwrap();
         let mut req = String::from("POST /v1/messages HTTP/1.1\r\nHost: localhost\r\n");
@@ -569,8 +587,14 @@ mod tests {
             req.push_str(&format!("{PROVIDER_HEADER}: {p}\r\n"));
         }
         req.push_str(extra_headers);
+        if !body.is_empty() {
+            req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
         req.push_str("\r\n");
         sock.write_all(req.as_bytes()).await.unwrap();
+        if !body.is_empty() {
+            sock.write_all(body).await.unwrap();
+        }
         sock.flush().await.unwrap();
         let mut resp = String::new();
         sock.read_to_string(&mut resp).await.unwrap();
@@ -754,6 +778,7 @@ mod tests {
             Some(grant.expose()),
             None,
             "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n",
+            &[],
         )
         .await;
         assert!(resp.contains("400 Bad Request"), "{resp}");
@@ -782,6 +807,7 @@ mod tests {
             Some(grant.expose()),
             None,
             "Content-Length: 12abc\r\n",
+            &[],
         )
         .await;
         assert!(resp.contains("400 Bad Request"), "{resp}");
@@ -812,7 +838,7 @@ mod tests {
             "Content-Length: 6\r\nContent-Length: 5\r\n",
         ] {
             let resp =
-                send_raw_proxy_request(proxy.addr(), Some(grant.expose()), None, extra).await;
+                send_raw_proxy_request(proxy.addr(), Some(grant.expose()), None, extra, &[]).await;
             assert!(resp.contains("400 Bad Request"), "{resp}");
             assert!(resp.contains("conflicting content lengths"), "{resp}");
         }
@@ -836,15 +862,54 @@ mod tests {
         let grant = signer.issue(&tenant, "anthropic", 60);
 
         // Same value twice is a legal if redundant framing; the request goes
-        // through with the body read per the single agreed length.
+        // through with the body read per the single agreed length and the
+        // forwarded bytes must arrive upstream intact.
+        let body = b"{\"model\":\"claude-4\",\"prompt\":\"hello\"}";
         let resp = send_raw_proxy_request(
             proxy.addr(),
             Some(grant.expose()),
             None,
-            "Content-Length: 0\r\nContent-Length: 0\r\n",
+            "Content-Length: 37\r\nContent-Length: 37\r\n",
+            body,
         )
         .await;
         assert!(resp.contains("200 OK"), "{resp}");
         assert!(resp.contains("Bearer CANARY_SECRET_A"), "{resp}");
+        let echoed = resp.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        assert!(
+            echoed.ends_with("{\"model\":\"claude-4\",\"prompt\":\"hello\"}"),
+            "{resp}"
+        );
+    }
+
+    #[tokio::test]
+    async fn te_only_request_is_rejected_with_400() {
+        let (upstream_addr, _upstream) = start_mock_upstream().await;
+        let signer = TenantGrantSigner::new(SecretString::new("proxy-master-signing-key"));
+        let vault = TenantSecretVault::new();
+        let tenant = TenantId::remote("tenant-a").unwrap();
+        vault.insert(&tenant, "anthropic", SecretString::new("CANARY_SECRET_A"));
+        let proxy = AuthProxyServer::start(
+            "127.0.0.1:0".parse().unwrap(),
+            upstream_addr,
+            signer.clone(),
+            vault,
+        )
+        .await
+        .unwrap();
+        let grant = signer.issue(&tenant, "anthropic", 60);
+
+        // Chunked framing cannot reach the upstream through the buffered
+        // proxy; it is rejected rather than silently re-framed.
+        let resp = send_raw_proxy_request(
+            proxy.addr(),
+            Some(grant.expose()),
+            None,
+            "Transfer-Encoding: chunked\r\n",
+            &[],
+        )
+        .await;
+        assert!(resp.contains("400 Bad Request"), "{resp}");
+        assert!(resp.contains("unsupported transfer encoding"), "{resp}");
     }
 }

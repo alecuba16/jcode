@@ -9,9 +9,9 @@
 //! This module is the single source of truth for compact fact formatting
 //! (`status_model`, `dir_label`, and related helpers).
 
-/// Model label for a status line with provider context: configured profile name
-/// first, curated family next, picker prettification last. The provider fact
-/// already states the vendor, so no extra prefix is added here.
+/// Model label for a status line with a provider fact beside it: configured
+/// profile name first, curated family next, picker prettification last. The
+/// provider fact already states the vendor, so no extra prefix is added here.
 pub(crate) fn status_model(model: &str, provider: Option<&str>) -> String {
     let label = crate::tui::app::helpers::model_names::model_display_name(model, provider);
     match label.strip_prefix("Claude ") {
@@ -84,8 +84,10 @@ mod tests {
             status_model("together_ai/revolut-ltd/large-1", None),
             "Large 1"
         );
-        // Known families keep their curated spelling.
+        // Known families keep their curated spelling, with the redundant
+        // `Claude ` prefix dropped because the provider fact states the vendor.
         assert_eq!(status_model("claude-opus-4-8", None), "Opus 4.8");
+        assert_eq!(status_model("claude-fable-5", None), "Fable 5");
         assert_eq!(status_model("gpt-5.1-codex-max", None), "GPT-5.1 Codex Max");
     }
 

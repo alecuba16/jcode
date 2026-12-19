@@ -1,5 +1,4 @@
 use super::super::commands_dispatch::dispatch_local_command;
-use super::input::text_input_for_key_event;
 use super::{App, ctrl_bracket_fallback_to_esc, handle_remote_char_input, input};
 use crate::tui::core::{next_char_boundary, prev_char_boundary};
 use anyhow::Result;
@@ -40,7 +39,7 @@ fn handle_disconnected_local_command(app: &mut App, trimmed: &str) -> bool {
     handled
 }
 
-fn queue_message_for_reconnect(app: &mut App) {
+pub(super) fn queue_message_for_reconnect(app: &mut App) {
     input::promote_dropped_images(app);
     let trimmed = app.input.trim().to_string();
     if trimmed.is_empty() {
