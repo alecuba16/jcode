@@ -36,6 +36,9 @@ fn pty_child() {
             assert!(crossterm::event::poll(Duration::from_secs(5)).unwrap());
         }
         let mut events = EventStream::new();
+        if !buffered {
+            println!("PTY_EVENT_STREAM_READY");
+        }
         if buffered {
             assert_eq!(jcode_tui_style::theme_mode(), ThemeMode::Light);
         }
@@ -50,6 +53,7 @@ fn pty_child() {
             assert_eq!(next_event(&mut events).await, Event::Paste("early".into()));
             return;
         }
+        println!("PTY_CTRL_V_OK");
         assert!(matches!(
             next_event(&mut events).await,
             Event::Resize(80, 24)
@@ -205,6 +209,9 @@ fn run_theme_pty(scenario: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut output = Vec::new();
     let mut query_count = 0;
+    let mut control_v_sent = false;
+    let mut initial_input_sent = false;
+    let mut second_reply_sent = false;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -236,29 +243,46 @@ fn run_theme_pty(scenario: &str) {
         let seen = count(b"\x1b]11;?\x1b\\") + count(b"\x1b]11;?\x07");
         if seen > query_count {
             query_count = seen;
-            if scenario == "buffered" {
-                master
-                    .write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07\x16\x1b[200~early\x1b[201~")
-                    .unwrap();
-            } else if seen == 1 {
-                // Split every byte, including immediately after ESC. The
-                // introducer (through "11;rgb:") arrives at 100 ms gaps so the
-                // whole prefix spans a second, well past the 250 ms stray
-                // timeout, while every single gap stays under it: expiry must
-                // measure inactivity (last held byte), not total duration.
-                // Regression: an expiry clocked from the first held byte
-                // replays this prefix as ordinary keys before it completes.
+        }
+        if scenario == "buffered" && query_count == 1 {
+            master
+                .write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07\x16\x1b[200~early\x1b[201~")
+                .unwrap();
+        } else if scenario == "buffered" {
+            // No later query is expected in the pre-queued scenario.
+        } else {
+            let event_stream_ready = output
+                .windows(b"PTY_EVENT_STREAM_READY".len())
+                .any(|window| window == b"PTY_EVENT_STREAM_READY");
+            if event_stream_ready && query_count >= 1 && !control_v_sent {
+                // Wait until the child confirms crossterm delivered this key
+                // before sending the slow fragmented terminal response. That
+                // keeps startup's synchronous theme probe from consuming it.
+                master.write_all(b"\x16").unwrap();
+                master.flush().unwrap();
+                control_v_sent = true;
+            }
+            let control_v_seen = output
+                .windows(b"PTY_CTRL_V_OK".len())
+                .any(|window| window == b"PTY_CTRL_V_OK");
+            if control_v_seen && !initial_input_sent {
+                // Split every reply byte, including immediately after ESC. The
+                // introducer arrives at 100 ms gaps so its total duration
+                // exceeds the stray timeout while every gap remains below it.
                 for (index, byte) in b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\x".iter().enumerate() {
                     master.write_all(&[*byte]).unwrap();
                     master.flush().unwrap();
                     let gap = if index < 10 { 100 } else { 20 };
                     std::thread::sleep(Duration::from_millis(gap));
                 }
-            } else if seen == 2 {
+                initial_input_sent = true;
+            }
+            if query_count >= 2 && !second_reply_sent {
                 master
                     .write_all(b"\x1b]11;rgb:0000/0000/0000\x07\x1b[200~11;rgb:ff/ff/ff\x1b[201~")
                     .unwrap();
                 master.flush().unwrap();
+                second_reply_sent = true;
             }
         }
     };
