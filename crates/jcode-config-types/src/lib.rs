@@ -2,6 +2,35 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub const MIN_AUTO_RETRY_BASE_DELAY_SECS: u64 = 1;
+pub const MAX_AUTO_RETRY_BACKOFF_SECS: u64 = 300;
+
+pub fn clamp_auto_retry_base_delay_secs(value: u64) -> u64 {
+    value.max(MIN_AUTO_RETRY_BASE_DELAY_SECS)
+}
+
+fn default_auto_retry_base_delay_secs() -> u64 {
+    2
+}
+
+fn deserialize_auto_retry_base_delay_secs<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = u64::deserialize(deserializer)?;
+    Ok(clamp_auto_retry_base_delay_secs(value))
+}
+
+fn deserialize_optional_auto_retry_base_delay_secs<'de, D>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<u64>::deserialize(deserializer)?;
+    Ok(value.map(clamp_auto_retry_base_delay_secs))
+}
+
 mod display;
 mod update_policy;
 pub use update_policy::{CrossProviderFailoverMode, UpdateChannel};
@@ -759,6 +788,17 @@ pub struct NamedProviderConfig {
     /// provider/model capability settings continue to work.
     #[serde(default, alias = "disable-reasoning-heuristics")]
     pub disable_reasoning_heuristics: bool,
+    /// Per-provider overrides for global auto-retry settings.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_auto_retry_base_delay_secs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_retry_base_delay_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_retry_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_retry_max_attempts: Option<u8>,
 }
 
 impl Default for NamedProviderConfig {
@@ -787,6 +827,9 @@ impl Default for NamedProviderConfig {
             extra_body: None,
             supports_reasoning_effort: None,
             disable_reasoning_heuristics: false,
+            auto_retry_base_delay_secs: None,
+            auto_retry_enabled: None,
+            auto_retry_max_attempts: None,
         }
     }
 }
@@ -1513,6 +1556,17 @@ pub struct ProviderConfig {
     /// run without the gate. Overridable via `JCODE_RISK_GATE_ENABLED`.
     #[serde(default = "default_risk_gate_enabled")]
     pub risk_gate_enabled: bool,
+    /// Base delay in seconds between automatic retries. Backoff is linear by
+    /// attempt number; named provider profiles can override this value.
+    #[serde(
+        default = "default_auto_retry_base_delay_secs",
+        deserialize_with = "deserialize_auto_retry_base_delay_secs"
+    )]
+    pub auto_retry_base_delay_secs: u64,
+    /// Whether transient remote failures are retried automatically.
+    pub auto_retry_enabled: bool,
+    /// Maximum number of automatic remote retry attempts.
+    pub auto_retry_max_attempts: u8,
 }
 
 fn default_risk_gate_enabled() -> bool {
@@ -1555,6 +1609,9 @@ impl Default for ProviderConfig {
             random_header_files: std::collections::BTreeMap::new(),
             random_headers_rotation_requests: 0,
             risk_gate_enabled: true,
+            auto_retry_base_delay_secs: 2,
+            auto_retry_enabled: true,
+            auto_retry_max_attempts: 3,
         }
     }
 }
@@ -1845,6 +1902,47 @@ mod exhausted_usage_failover_tests {
             manual.cross_provider_failover,
             CrossProviderFailoverMode::Manual
         );
+    }
+}
+
+#[cfg(test)]
+mod auto_retry_config_tests {
+    use super::{NamedProviderConfig, ProviderConfig};
+
+    #[test]
+    fn provider_defaults_and_global_values_parse() {
+        let defaults: ProviderConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.auto_retry_base_delay_secs, 2);
+        assert!(defaults.auto_retry_enabled);
+        assert_eq!(defaults.auto_retry_max_attempts, 3);
+
+        let configured: ProviderConfig = serde_json::from_str(
+            r#"{"auto_retry_base_delay_secs":9,"auto_retry_enabled":false,"auto_retry_max_attempts":5}"#,
+        )
+        .unwrap();
+        assert_eq!(configured.auto_retry_base_delay_secs, 9);
+        assert!(!configured.auto_retry_enabled);
+        assert_eq!(configured.auto_retry_max_attempts, 5);
+    }
+
+    #[test]
+    fn retry_delay_is_clamped_and_named_overrides_stay_optional() {
+        let global: ProviderConfig =
+            serde_json::from_str(r#"{"auto_retry_base_delay_secs":0}"#).unwrap();
+        assert_eq!(global.auto_retry_base_delay_secs, 1);
+
+        let profile: NamedProviderConfig = serde_json::from_str(
+            r#"{"auto_retry_base_delay_secs":0,"auto_retry_enabled":false,"auto_retry_max_attempts":1}"#,
+        )
+        .unwrap();
+        assert_eq!(profile.auto_retry_base_delay_secs, Some(1));
+        assert_eq!(profile.auto_retry_enabled, Some(false));
+        assert_eq!(profile.auto_retry_max_attempts, Some(1));
+
+        let inherited: NamedProviderConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(inherited.auto_retry_base_delay_secs, None);
+        assert_eq!(inherited.auto_retry_enabled, None);
+        assert_eq!(inherited.auto_retry_max_attempts, None);
     }
 }
 

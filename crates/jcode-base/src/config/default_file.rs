@@ -638,6 +638,18 @@ cross_provider_failover = "countdown"
 # WebSocket permessage-deflate for ChatGPT/OpenAI Responses sockets.
 # Env override: JCODE_REQUEST_COMPRESSION.
 # request_compression = "auto"
+#
+# Base delay in seconds between auto-retry attempts after a remote request error.
+# Backoff is linear by attempt number. Default: 2; override with
+# JCODE_AUTO_RETRY_BASE_DELAY_SECS.
+# auto_retry_base_delay_secs = 2
+# Whether transient remote failures are retried automatically (default: true).
+# Env override: JCODE_AUTO_RETRY_ENABLED.
+# auto_retry_enabled = true
+# Maximum remote auto-retry attempts (default: 3).
+# Env override: JCODE_AUTO_RETRY_MAX_ATTEMPTS.
+# auto_retry_max_attempts = 3
+# Named [providers.<id>] profiles may override all three values.
 
 [server]
 # Who executes autonomous wake requests from background completion/stall,

@@ -49,7 +49,10 @@ impl App {
             self.status = ProcessingStatus::Idle;
             self.status_detail = None;
         }
-        self.schedule_pending_remote_retry_with_limit(reason, Self::AUTO_RETRY_MAX_ATTEMPTS)
+        self.schedule_pending_remote_retry_with_limit(
+            reason,
+            self.effective_auto_retry_max_attempts(),
+        )
     }
 
     pub(in crate::tui::app) fn schedule_pending_remote_network_wait(

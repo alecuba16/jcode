@@ -269,6 +269,34 @@ fn held_retry_waits_for_video_support_without_spending_attempts() {
 }
 
 #[test]
+fn disabling_auto_retry_during_hold_restores_prompt_and_images_before_deadline() {
+    with_temp_jcode_home(|| {
+        write_test_config("[provider]\nauto_retry_enabled = false\n");
+        crate::config::invalidate_config_cache();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let mut app = create_test_app();
+        app.is_remote = true;
+        let mut connection = crate::tui::backend::RemoteConnection::dummy();
+        connection.mark_history_loaded();
+        let pending = held_retry_message(1, true);
+        app.last_submitted_input = Some(pending.content.clone());
+        app.rate_limit_pending_message = Some(pending.clone());
+        let deadline = Instant::now() + Duration::from_secs(300);
+        app.rate_limit_reset = Some(deadline);
+        let request_id = connection.next_request_id_for_test();
+
+        assert!(rt.block_on(remote::dispatch_due_remote_retry(&mut app, &mut connection)));
+        assert_eq!(connection.next_request_id_for_test(), request_id);
+        assert!(app.rate_limit_reset.is_none());
+        assert!(app.rate_limit_pending_message.is_none());
+        assert_eq!(app.input, pending.content);
+        assert_eq!(app.pending_images, pending.images);
+        assert!(!app.is_processing);
+    });
+}
+
+#[test]
 fn held_retry_failed_write_rearms_bounded_retry_and_retains_payload() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _guard = rt.enter();

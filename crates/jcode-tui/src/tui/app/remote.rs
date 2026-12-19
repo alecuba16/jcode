@@ -528,6 +528,15 @@ pub(super) async fn dispatch_due_remote_retry(
     app: &mut App,
     remote: &mut RemoteConnection,
 ) -> bool {
+    // A user may disable retries while a request is held. Release the pending
+    // turn on the next tick instead of waiting for a long provider deadline.
+    if app.rate_limit_reset.is_some() && !app.effective_auto_retry_enabled() {
+        app.rate_limit_reset = None;
+        if app.rate_limit_pending_message.is_none() {
+            return false;
+        }
+        return super::auto_retry_config::drop_pending_remote_retry(app);
+    }
     // The remote loop probes on both hints and timeout, alongside input.
     if !app
         .rate_limit_reset
