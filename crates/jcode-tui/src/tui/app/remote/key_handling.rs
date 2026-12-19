@@ -1,3 +1,4 @@
+mod loop_commands;
 #[path = "key_handling/rewind.rs"]
 mod rewind;
 mod submit;
@@ -10,6 +11,7 @@ use runtime_commands::{
     ssh_runtime_command,
 };
 
+use super::session_persistence::set_remote_improve_mode;
 use super::*;
 use crate::tui::app as app_mod;
 use crate::tui::app::PendingRemoteRewindNotice;

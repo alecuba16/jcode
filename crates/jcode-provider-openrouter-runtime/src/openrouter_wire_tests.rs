@@ -121,6 +121,7 @@ fn captured_request_for_host(host: &str, conversation_id: &str) -> String {
             "m".to_string(),
             false,
             "openrouter::test-scope".to_string(),
+            None,
         )
         .await;
         while events.recv().await.is_some() {}

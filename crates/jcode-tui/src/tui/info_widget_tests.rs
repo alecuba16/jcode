@@ -173,31 +173,8 @@ fn assert_usage_limit_warning(usage: UsageInfo) {
     }
 }
 
-#[test]
-fn cost_based_usage_widgets_show_price_and_tokens() {
-    let usage = UsageInfo {
-        provider: UsageProvider::CostBased,
-        total_cost: 0.01234,
-        input_tokens: 12_345,
-        output_tokens: 678,
-        available: true,
-        ..Default::default()
-    };
-    let data = InfoWidgetData {
-        usage_info: Some(usage.clone()),
-        ..Default::default()
-    };
-
-    assert!(data.has_data_for(WidgetKind::UsageLimits));
-
-    let expanded_text = lines_text(&render_usage_widget(&data, Rect::new(0, 0, 40, 4)).all_lines());
-    assert!(expanded_text.contains("$0.0123"));
-    assert!(expanded_text.contains("12.3K in + 678 out"));
-
-    let compact_text = lines_text(&render_usage_compact(&usage, 40, false, None));
-    assert!(compact_text.contains("$0.0123"));
-    assert!(compact_text.contains("12.3K in + 678 out"));
-}
+#[path = "info_widget_cost_tests.rs"]
+mod cost_tests;
 
 fn node(kind: &str, label: &str, degree: usize) -> GraphNode {
     GraphNode {
@@ -2762,7 +2739,7 @@ fn overview_todo_list_orders_active_first_and_overflows_completed() {
 
 #[test]
 fn cost_based_usage_row_carries_session_tokens_and_tok_s_without_a_spend_row() {
-    // Cost-based usage row already renders cost + tokens in/out; the session
+    // Cost-based usage row already renders tokens in/out; the session
     // avg tok/s rides the same row, and the Overview drops its separate spend
     // row so the tokens fields appear exactly once.
     let info = UsageInfo {
@@ -2777,7 +2754,7 @@ fn cost_based_usage_row_carries_session_tokens_and_tok_s_without_a_spend_row() {
     assert_eq!(lines.len(), 1);
     let text = lines_text_concat(&lines);
     assert!(
-        text.contains("$0.0421 · 12.0K in + 3.4K out · 42 avg tok/s"),
+        text.contains("12.0K in + 3.4K out · 42 avg tok/s"),
         "{text}"
     );
     assert!(unicode_width::UnicodeWidthStr::width(text.as_str()) <= 60);
@@ -2787,7 +2764,7 @@ fn cost_based_usage_row_carries_session_tokens_and_tok_s_without_a_spend_row() {
     assert_eq!(narrow.len(), 1);
     let narrow_text = lines_text_concat(&narrow);
     assert!(
-        narrow_text.contains("$0.0421 · 12.0K in + 3.4K out"),
+        narrow_text.contains("12.0K in + 3.4K out"),
         "{narrow_text}"
     );
     assert!(!narrow_text.contains("tok/s"), "{narrow_text}");

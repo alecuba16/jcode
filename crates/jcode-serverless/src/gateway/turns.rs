@@ -28,6 +28,8 @@ pub(super) struct StoredTranscript {
     /// this baseline before extending authoritative native history next turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) relay_history: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_response_usage: Option<ResponseUsage>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -45,7 +47,16 @@ fn receipt_model<'a>(provider: &str, model: &'a str) -> Option<&'a str> {
 fn load_transcript(ctx: &TenantContext, session_id: &str) -> Result<StoredTranscript> {
     let rel = format!("sessions/{session_id}.json");
     match ctx.store().read_scoped(&rel) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("decode stored transcript"),
+        Ok(bytes) => {
+            let mut transcript: StoredTranscript =
+                serde_json::from_slice(&bytes).context("decode stored transcript")?;
+            // The legacy session API also accepts arbitrary arrays. Only a
+            // named, gateway-reserved field can ever carry a response receipt.
+            if !bytes.trim_ascii_start().starts_with(b"{") {
+                transcript.last_response_usage = None;
+            }
+            Ok(transcript)
+        }
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
@@ -65,7 +76,7 @@ pub(super) async fn handle_result(
     method: &str,
     session_id: &str,
     turn_id: &str,
-    include_served_model: bool,
+    receipts: response_usage::ReceiptHeaders,
     metrics: &Arc<StdMutex<GatewayMetrics>>,
 ) -> Result<()> {
     if method != "GET" {
@@ -88,7 +99,7 @@ pub(super) async fn handle_result(
     let (status, body) = if let Some(mut progress) =
         registry.result_progress(ctx.tenant_id().as_key(), session_id, turn_id)
     {
-        if !include_served_model {
+        if !receipts.serving_model {
             progress.served_model = None;
         }
         ("202 Accepted", serde_json::to_vec(&progress)?)
@@ -105,12 +116,18 @@ pub(super) async fn handle_result(
             "session_id": session_id, "turn_id": turn_id,
             "response": last.response, "served_account": transcript.last_served_account,
         });
-        if include_served_model
-            && let Some(model) = transcript
-                .last_served_model
-                .filter(|m| valid_served_model(m))
+        if let Some(model) = transcript
+            .last_served_model
+            .filter(|m| valid_served_model(m))
         {
-            result["served_model"] = model.into();
+            if receipts.serving_model {
+                result["served_model"] = model.into();
+            }
+            if receipts.include_usage()
+                && let Some(usage) = transcript.last_response_usage.filter(|u| !u.is_empty())
+            {
+                result["response_usage"] = serde_json::to_value(usage)?;
+            }
         }
         ("200 OK", serde_json::to_vec(&result)?)
     };
@@ -160,7 +177,7 @@ fn store_result(
     checkpoint: &TurnCheckpoint,
     mut transcript: StoredTranscript,
     result: TurnResult,
-) -> Result<super::session_usage::CompletedTurn> {
+) -> Result<(super::session_usage::CompletedTurn, Option<ResponseUsage>)> {
     validate_checkpoint(ctx, checkpoint)?;
     transcript.relay_history = checkpoint.context.as_ref().map(|context| {
         let mut history = context.history.clone();
@@ -183,6 +200,20 @@ fn store_result(
         .as_ref()
         .and_then(|usage| receipt_model(&checkpoint.provider, &usage.model))
         .map(str::to_owned);
+    // Replace or clear the counters in the same write as the identity and
+    // reply. A later exact lookup can opt in independently of the POST.
+    transcript.last_response_usage = result
+        .usage
+        .as_ref()
+        .and_then(|usage| usage.response_usage)
+        .filter(|usage| {
+            transcript
+                .last_turn_id
+                .as_deref()
+                .is_some_and(valid_session_id)
+                && transcript.last_served_model.is_some()
+                && !usage.is_empty()
+        });
     transcript.context = result.context;
     transcript.turns.push(StoredTurn {
         prompt: checkpoint.prompt.clone(),
@@ -193,13 +224,14 @@ fn store_result(
         .replace_scoped(rel, &serde_json::to_vec(&transcript)?)
         .context("persist turn transcript")?;
     seal_dispatch(ctx, checkpoint, false)?;
-    Ok(super::session_usage::CompletedTurn {
+    let turn = super::session_usage::CompletedTurn {
         tenant: ctx.tenant_id().as_key().to_owned(),
         session: checkpoint.session_id.clone(),
         provider: checkpoint.provider.clone(),
         count: transcript.turns.len(),
         usage: result.usage,
-    })
+    };
+    Ok((turn, transcript.last_response_usage))
 }
 
 /// Turns submitted without an ID must use the same registry key after recovery.
@@ -281,7 +313,7 @@ pub(super) async fn resume_checkpoint(
         seal_dispatch(&ctx, &checkpoint, false)?;
     }
     let result = result.context("resume checkpoint execution")?;
-    store_result(&ctx, &checkpoint, transcript, result)
+    store_result(&ctx, &checkpoint, transcript, result).map(|(turn, _)| turn)
 }
 
 async fn execute_turn(
@@ -378,9 +410,10 @@ pub(super) async fn handle_live_turn(
     client_os: Option<&str>,
     admission: Option<TurnAdmission>,
     executor: Option<TurnExecutor>,
-    supersede_stale: bool,
+    supersede_stale: Option<&str>,
     stream_events: bool,
     recovery_events: bool,
+    include_response_usage: bool,
     migration: handoff::Headers,
     metrics: Arc<StdMutex<GatewayMetrics>>,
 ) -> Result<()> {
@@ -417,9 +450,11 @@ pub(super) async fn handle_live_turn(
             .cancellations,
     );
     let (tenant_key, token) = (ctx.tenant_id().as_key(), cancellation_token(turn_id));
-    let registered = if supersede_stale {
+    let registered = if let Some(previous) = supersede_stale.filter(|id| {
+        !token.is_empty() && *id != token && id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()
+    }) {
         cancellations
-            .register_superseding(tenant_key, session_id, token)
+            .register_superseding(tenant_key, session_id, token, previous)
             .await
     } else {
         cancellations.register(tenant_key, session_id, token)
@@ -458,11 +493,25 @@ pub(super) async fn handle_live_turn(
             .plain(stream, "409 Conflict", "invalid or unavailable handoff")
             .await;
     };
-    let (req, resumed, prior_usage) = match resumed {
+    let (mut req, resumed, prior_usage) = match resumed {
         Some(saved) => (saved.request, Some(saved.state), saved.usage),
         None => (req, None, None),
     };
     let outgoing = Arc::new(StdMutex::new(None));
+    // Only a native relay with the live SSE control channel can repair this
+    // login. Never ask a standalone, worker-inference or polling client.
+    if stream_events
+        && recovery_events
+        && migration.enabled
+        && matches!(req.provider.as_str(), "anthropic" | "openai")
+        && let Some(context) = &req.context
+        && context.inference_binding.is_none()
+        && let Some(method) = context.route.as_ref().and_then(|r| r.api_method.as_deref())
+        && jcode_provider_core::oauth_account_label(method).is_some()
+        && let Some(key) = jcode_provider_core::route_pool_key(method)
+    {
+        let _ = active.progress.renewal_account.set(key);
+    }
     if resumed.is_some() {
         active.progress.snapshot().committed = true;
     }
@@ -530,7 +579,7 @@ pub(super) async fn handle_live_turn(
     {
         super::onboarding::record_submission(dir, session_id, &req.provider, &req.prompt);
     }
-    let checkpoint = TurnCheckpoint {
+    let mut checkpoint = TurnCheckpoint {
         tenant_id: ctx.tenant_id().as_key().to_string(),
         session_id: session_id.to_string(),
         context: req.context.clone(),
@@ -541,13 +590,34 @@ pub(super) async fn handle_live_turn(
         pending_turn_id: turn_id.map(str::to_owned),
         pending_dispatch: (migration.resume.is_none()
             && req.provider != "worker"
+            // Replaying a phone request without its live, account-bound
+            // workspace would incorrectly route into the CLI namespace.
+            && ctx.mobile_workspace(session_id).is_none()
             && admission.is_some())
         .then(|| uuid::Uuid::new_v4().to_string()),
         updated_at_unix_s: now_unix_s(),
     };
     let outcome_future = async {
-        let transcript = load_transcript(ctx, session_id)
+        let mut transcript = load_transcript(ctx, session_id)
             .map_err(|error| ("500 Internal Server Error", error))?;
+        // A phone never sends prior messages or a system prompt. Read the latest
+        // committed history *under the turn lease* rather than at attach time.
+        // Never inherit an older relay's worker binding, route or system policy.
+        if ctx.mobile_workspace(session_id).is_some() {
+            let context = req
+                .context
+                .as_mut()
+                .context("missing mobile context")
+                .map_err(|error| ("400 Bad Request", error))?;
+            context.history = match transcript.context.take() {
+                Some(saved) => saved.history,
+                None => transcript.turns.iter().flat_map(|turn| [
+                    serde_json::json!({"role":"user","content":[{"type":"text","text":turn.prompt}]}),
+                    serde_json::json!({"role":"assistant","content":[{"type":"text","text":turn.response}]}),
+                ]).collect(),
+            };
+            checkpoint.context.clone_from(&req.context);
+        }
         store_checkpoint(ctx, &checkpoint).map_err(|error| ("500 Internal Server Error", error))?;
         let mut result = tokio::select! {
             biased;
@@ -598,7 +668,7 @@ pub(super) async fn handle_live_turn(
                     .await
                     .map_err(|e| ("500 Internal Server Error", e))?,
             );
-            return Ok((String::new(), 0, None, None));
+            return Ok((String::new(), 0, None, None, None));
         }
         // A worker fork may have used a different account after the last
         // coordinator inference. Keep the receipt consistent with live status.
@@ -611,7 +681,7 @@ pub(super) async fn handle_live_turn(
             .usage
             .as_ref()
             .map(|usage| (usage.model.clone(), usage.tokens));
-        let turn = store_result(ctx, &checkpoint, transcript, result)
+        let (turn, response_usage) = store_result(ctx, &checkpoint, transcript, result)
             .map_err(|error| ("500 Internal Server Error", error))?;
         let count = turn.count;
         metrics
@@ -619,7 +689,13 @@ pub(super) async fn handle_live_turn(
             .unwrap_or_else(|e| e.into_inner())
             .session_usage
             .record(turn);
-        Ok((response, count, served_account, served_usage))
+        Ok((
+            response,
+            count,
+            served_account,
+            served_usage,
+            response_usage,
+        ))
     };
     let outcome: std::result::Result<_, (&str, anyhow::Error)> = match events.as_mut() {
         Some(emitter) => emitter.drive(stream, outcome_future).await,
@@ -671,7 +747,7 @@ pub(super) async fn handle_live_turn(
             .storage_root
             .clone();
         let (served_account, served_model, tokens, error) = match &outcome {
-            Ok((_, _, account, usage)) => (
+            Ok((_, _, account, usage, _)) => (
                 account.clone(),
                 usage
                     .as_ref()
@@ -712,7 +788,7 @@ pub(super) async fn handle_live_turn(
     }
     if let Some(dir) = onboarding_store {
         let (detail, turn) = match &outcome {
-            Ok((_, count, _, _)) => (String::new(), Some(*count as u64)),
+            Ok((_, count, ..)) => (String::new(), Some(*count as u64)),
             Err((_, error)) => (client_error_body(&format!("{error:#}")), None),
         };
         super::onboarding::record_outcome(
@@ -725,7 +801,7 @@ pub(super) async fn handle_live_turn(
         );
     }
     match outcome {
-        Ok((response, turn_count, served_account, usage)) => {
+        Ok((response, turn_count, served_account, usage, response_usage)) => {
             let mut out = serde_json::json!({
                 "served_account": served_account,
                 "session_id": session_id,
@@ -738,6 +814,9 @@ pub(super) async fn handle_live_turn(
                 .and_then(|(model, _)| receipt_model(&req.provider, model))
             {
                 out["served_model"] = model.into();
+            }
+            if include_response_usage && let Some(usage) = response_usage {
+                out["response_usage"] = serde_json::to_value(usage)?;
             }
             let out = out.to_string();
             if let Some(emitter) = events.as_mut() {
@@ -788,3 +867,6 @@ pub(super) async fn handle_live_turn(
         }
     }
 }
+
+#[cfg(test)]
+mod client_error_body_tests;

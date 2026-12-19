@@ -261,8 +261,9 @@ impl App {
         if self.is_remote {
             return (self.messages.clone(), None);
         }
-        let base_messages = self.materialized_provider_messages();
+        let mut base_messages = self.materialized_provider_messages();
         if !self.provider.supports_compaction() && self.session.compaction.is_none() {
+            crate::compaction::compact_request_images(&mut base_messages);
             return (base_messages, None);
         }
         let compaction = self.registry.compaction();
@@ -290,7 +291,10 @@ impl App {
                 }
                 (messages, event)
             }
-            Err(_) => (base_messages, None),
+            Err(_) => {
+                crate::compaction::compact_request_images(&mut base_messages);
+                (base_messages, None)
+            }
         }
     }
 
@@ -852,8 +856,10 @@ impl App {
                 title: None,
                 tool_data: None,
             });
-            let _ = self.session.add_message(role, kept_blocks);
+            self.session
+                .add_message_ext(role, kept_blocks, msg.tool_duration_ms, msg.token_usage);
         }
+        self.restore_local_usage();
         let _ = self.session.save();
 
         self.push_display_message(DisplayMessage::system(format!(

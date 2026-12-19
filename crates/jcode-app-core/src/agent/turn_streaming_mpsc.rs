@@ -1,3 +1,4 @@
+use super::messages::AttemptUsage;
 use super::response_recovery::MalformedToolCallInfo;
 use super::*;
 
@@ -19,6 +20,27 @@ mod stream_request_preparation;
 pub(super) use turn_network_recovery_mpsc::NetworkRecoveryAction;
 #[path = "turn_network_recovery_mpsc.rs"]
 mod turn_network_recovery_mpsc;
+
+impl AttemptUsage {
+    fn live_event(
+        &self,
+        budget: usize,
+        cache_write_ttls: Option<jcode_message_types::CacheWriteTtls>,
+    ) -> ServerEvent {
+        let [input, output, cache_read_input, cache_creation_input] = self.counters();
+        ServerEvent::TokenUsage {
+            input: input.unwrap_or(0),
+            output: output.unwrap_or(0),
+            response_only: self.mirror,
+            prompt_tokens: self.prompt_tokens,
+            cache_read_input,
+            cache_creation_input,
+            cache_write_ttls,
+            effective_budget: Some(budget),
+            pricing: self.pricing(),
+        }
+    }
+}
 
 impl Agent {
     #[cfg(test)]
@@ -259,6 +281,7 @@ impl Agent {
             // waiting for the provider stream.
             drop(cache_signature_messages);
             drop(ephemeral_signature_messages);
+            let mut usage = AttemptUsage::for_provider(self.provider.as_ref());
             let mut keepalive = stream_keepalive_ticker();
             let mut stream = {
                 provider.set_session_id(&self.session.id);
@@ -383,10 +406,8 @@ impl Agent {
             let mut current_tool: Option<String> = None;
             let mut streaming_tools: HashMap<String, (ToolCall, String)> = HashMap::new();
             let mut generated_image_contexts: Vec<Vec<ContentBlock>> = Vec::new();
-            let mut usage_input: Option<u64> = None;
-            let mut usage_output: Option<u64> = None;
-            let mut usage_cache_read: Option<u64> = None;
-            let mut usage_cache_creation: Option<u64> = None;
+            let mut last_published_usage = None;
+            let mut cache_write_ttls = None;
             let mut usage_recorder = StreamUsageRecorder::new(&self.session.id);
             let mut serving_auth = None;
             let mut saw_message_end = false;
@@ -949,52 +970,40 @@ impl Agent {
                             });
                         }
                     }
+                    StreamEvent::CacheWriteTtls(ttls) => cache_write_ttls = Some(ttls),
+                    StreamEvent::InputIncludesCache(inclusive) => usage.observe_layout(inclusive),
+                    StreamEvent::MeteredCost(nanos) => usage.observe_cost(nanos),
                     StreamEvent::TokenUsage {
                         input_tokens,
                         output_tokens,
                         cache_read_input_tokens,
                         cache_creation_input_tokens,
                     } => {
-                        if let Some(input) = input_tokens {
-                            usage_input = Some(input);
-                        }
-                        if let Some(output) = output_tokens {
-                            usage_output = Some(output);
-                        }
-                        if cache_read_input_tokens.is_some() {
-                            usage_cache_read = cache_read_input_tokens;
-                        }
-                        if cache_creation_input_tokens.is_some() {
-                            usage_cache_creation = cache_creation_input_tokens;
-                        }
+                        let accepted = usage.observe(
+                            self,
+                            &mut usage_recorder,
+                            input_tokens,
+                            output_tokens,
+                            cache_read_input_tokens,
+                            cache_creation_input_tokens,
+                        );
                         // Don't hold output updates until the provider reports
                         // its prompt. Use the same wire zero as the final flush,
                         // never a previous request's context or session totals.
-                        if let Some(output) = usage_output {
-                            let _ = event_tx.send(ServerEvent::TokenUsage {
-                                input: usage_input.unwrap_or(0),
-                                output,
-                                cache_read_input: usage_cache_read,
-                                cache_creation_input: usage_cache_creation,
-                                effective_budget: Some(self.effective_context_budget().await),
-                            });
-                        }
-                        usage_recorder.observe(
-                            provider.name(),
-                            &provider.model(),
-                            [
-                                usage_input,
-                                usage_output,
-                                usage_cache_read,
-                                usage_cache_creation,
-                            ],
-                        );
-                        if let Some(input) = usage_input {
-                            self.update_compaction_usage_from_stream(
-                                input,
-                                usage_cache_read,
-                                usage_cache_creation,
-                            );
+                        if accepted && usage.has_output() {
+                            // A model-only terminal can invalidate a progress or
+                            // prior-turn account. Do not lag the usage snapshot.
+                            if usage.mirror {
+                                let identity = serving_identity();
+                                if identity != reported_identity {
+                                    reported_identity = identity;
+                                    publish_identity(provider.model(), reported_identity.clone());
+                                }
+                            }
+                            let budget = self.effective_context_budget().await;
+                            last_published_usage =
+                                Some((usage.pricing(), budget, cache_write_ttls));
+                            let _ = event_tx.send(usage.live_event(budget, cache_write_ttls));
                         }
                     }
                     StreamEvent::CacheObservation(observation) => {
@@ -1072,12 +1081,11 @@ impl Agent {
                     StreamEvent::RetryRollback { attempt, max } => {
                         serving_auth = None;
                         // Preserve reported usage from the failed attempt, but
-                        // never let its model or counters bleed into the retry.
+                        // never let its model, counters or cost bleed into the retry.
                         usage_recorder.finish();
-                        usage_input = None;
-                        usage_output = None;
-                        usage_cache_read = None;
-                        usage_cache_creation = None;
+                        usage.rollback();
+                        last_published_usage = None;
+                        cache_write_ttls = None;
                         // A transient transport fault hit mid-stream after partial
                         // output was already emitted; the provider is replaying the
                         // request from the top. Discard everything accumulated for
@@ -1283,6 +1291,12 @@ impl Agent {
             network_recovery.record_success();
 
             let api_elapsed = api_start.elapsed();
+            let [
+                usage_input,
+                usage_output,
+                usage_cache_read,
+                usage_cache_creation,
+            ] = usage.counters();
             logging::info(&format!(
                 "API call complete in {:.2}s (input={} output={} cache_read={} cache_write={})",
                 api_elapsed.as_secs_f64(),
@@ -1310,55 +1324,22 @@ impl Agent {
                 ],
             );
 
-            if usage_input.is_some()
-                || usage_output.is_some()
-                || usage_cache_read.is_some()
-                || usage_cache_creation.is_some()
-            {
-                crate::telemetry::record_token_usage(
-                    usage_input.unwrap_or(0),
-                    usage_output.unwrap_or(0),
-                    usage_cache_read,
-                    usage_cache_creation,
-                );
-
-                let input = usage_input.unwrap_or(0);
-                let output = usage_output.unwrap_or(0);
-                let total = self
-                    .effective_context_tokens_from_usage(
-                        input,
-                        usage_cache_read,
-                        usage_cache_creation,
-                    )
-                    .saturating_add(output);
-                crate::session_metrics::record_token_usage(&self.session.id, total, output);
-                if usage_input.is_some() {
-                    crate::session_telemetry::save_context(
-                        &self.session,
-                        total.saturating_sub(output),
-                        Some(self.effective_context_budget().await),
-                        self.provider.name(),
-                        self.provider.active_resolved_credential(),
-                        self.provider.serving_oauth_account_label(),
-                    );
+            // Even a silent accepted response supersedes the previous request.
+            // Numeric placeholders are tagged Partial, never a free receipt.
+            let final_usage = match last_published_usage {
+                Some((pricing, budget, ttls)) => (pricing != usage.pricing()
+                    || ttls != cache_write_ttls)
+                    .then(|| usage.live_event(budget, cache_write_ttls)),
+                None => {
+                    Some(usage.live_event(self.effective_context_budget().await, cache_write_ttls))
                 }
+            };
+            if let Some(event) = final_usage {
+                let _ = event_tx.send(event);
             }
+            if !usage.is_empty() {
+                self.record_attempt_metrics(&usage).await;
 
-            if usage_input.is_some()
-                || usage_output.is_some()
-                || usage_cache_read.is_some()
-                || usage_cache_creation.is_some()
-            {
-                // All snapshots with output were already published live.
-                if usage_output.is_none() {
-                    let _ = event_tx.send(ServerEvent::TokenUsage {
-                        input: usage_input.unwrap_or(0),
-                        output: 0,
-                        cache_read_input: usage_cache_read,
-                        cache_creation_input: usage_cache_creation,
-                        effective_budget: Some(self.effective_context_budget().await),
-                    });
-                }
                 // Native compaction is applied and announced below, after
                 // usage. Attribute this response's cache refresh now using
                 // evidence from the completed stream, not the later event or
@@ -1367,22 +1348,12 @@ impl Agent {
                 if openai_native_compaction.is_some() {
                     self.kv_cache_monitor.note_provider_compaction();
                 }
-                if let Some(miss) = self.finish_kv_cache_monitor_request(
-                    usage_input.unwrap_or(0),
-                    usage_cache_read,
-                    usage_cache_creation,
-                ) {
+                if let Some(miss) = self.finish_kv_cache_monitor_request(&usage) {
                     let _ = event_tx.send(miss);
                 }
             }
 
-            // Store usage for debug queries
-            self.last_usage = TokenUsage {
-                input_tokens: usage_input.unwrap_or(0),
-                output_tokens: usage_output.unwrap_or(0),
-                cache_read_input_tokens: usage_cache_read,
-                cache_creation_input_tokens: usage_cache_creation,
-            };
+            self.last_usage = usage.snapshot();
 
             // Detect a transparent mid-request model switch (e.g. Anthropic's
             // retired `claude-fable-5` falling back to `claude-opus-4-8`). The
@@ -1437,18 +1408,7 @@ impl Agent {
 
             let assistant_message_id = if !content_blocks.is_empty() {
                 crate::telemetry::record_assistant_response();
-                let token_usage = Some(crate::session::StoredTokenUsage {
-                    prompt_tokens: Some(self.effective_context_tokens_from_usage(
-                        self.last_usage.input_tokens,
-                        self.last_usage.cache_read_input_tokens,
-                        self.last_usage.cache_creation_input_tokens,
-                    )),
-                    input_tokens: self.last_usage.input_tokens,
-                    output_tokens: self.last_usage.output_tokens,
-                    cache_read_input_tokens: self.last_usage.cache_read_input_tokens,
-                    cache_creation_input_tokens: self.last_usage.cache_creation_input_tokens,
-                    request_elapsed_ms: Some(api_elapsed.as_millis() as u64),
-                });
+                let token_usage = self.stored_token_usage(&usage, api_elapsed);
                 let message_id =
                     self.add_message_ext(Role::Assistant, content_blocks, None, token_usage);
                 self.push_embedding_snapshot_if_semantic(&text_content);

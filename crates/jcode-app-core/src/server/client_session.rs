@@ -1027,11 +1027,12 @@ pub(super) async fn handle_reload(
     }
 
     let request_id = crate::id::new_id("reload");
-    // Even automatic TUI updates use force=true. Force bypasses the version
-    // check, not the requirement to keep a hosted turn's relay alive.
+    // Even a forced hosted reload must wait for idle admission. Starting
+    // rejects new turns and implies an interruption to recovery, so only
+    // await_reload_signal can publish it on a hosted daemon.
     let hosted = super::reload::hosted_daemon();
-    let deferred = super::reload::hosted_turn_running();
-    if !deferred {
+    let deferred = super::reload::hosted_reload_busy();
+    if !hosted {
         mark_remote_reload_started(&request_id);
     }
 
@@ -1052,7 +1053,7 @@ pub(super) async fn handle_reload(
     let notice = if deferred {
         Some(ServerEvent::ReloadProgress {
             step: "deferred".into(),
-            message: "A hosted turn is running. The server will reload when idle.".into(),
+            message: "The hosted server is busy. It will reload when idle.".into(),
             success: None,
             output: None,
         })
@@ -1205,6 +1206,10 @@ async fn remove_detached_source_if_unclaimed(
     owns_source
 }
 
+pub(super) fn not_live_message(session_id: &str) -> String {
+    format!("Unknown session '{session_id}': not live on this server")
+}
+
 /// Atomically reserves an existing live target for this connection.
 ///
 /// Reserving under the connection write lock prevents another connection's
@@ -1233,6 +1238,7 @@ async fn claim_live_target_agent(
 pub(super) async fn handle_resume_session(
     id: u64,
     session_id: String,
+    require_live: bool,
     working_dir_override: Option<&str>,
     client_instance_id: Option<&str>,
     client_has_local_history: bool,
@@ -1308,6 +1314,22 @@ pub(super) async fn handle_resume_session(
         client_connections,
     )
     .await;
+
+    // The target can disappear after cwd resolution. Only the claim under
+    // the connection lock authorizes a live-only attach, never a saved file.
+    if require_live && live_target_agent.is_none() {
+        drop(resume_guard);
+        super::client_writer::write_direct_event(
+            writer,
+            &ServerEvent::Error {
+                id,
+                message: not_live_message(&session_id),
+                retry_after_secs: None,
+            },
+        )
+        .await?;
+        return Ok(Arc::clone(agent));
+    }
 
     if let Some(live_target_agent) = live_target_agent.as_ref() {
         drop(resume_guard);

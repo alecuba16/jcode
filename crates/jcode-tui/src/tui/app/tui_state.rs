@@ -824,10 +824,7 @@ impl crate::tui::TuiState for App {
     }
 
     fn streaming_tokens(&self) -> (u64, u64) {
-        (
-            self.streaming.streaming_input_tokens,
-            self.streaming.streaming_output_tokens,
-        )
+        App::streaming_tokens(self)
     }
 
     fn streaming_cache_tokens(&self) -> (Option<u64>, Option<u64>) {
@@ -945,9 +942,12 @@ impl crate::tui::TuiState for App {
     }
 
     fn total_session_tokens(&self) -> Option<(u64, u64)> {
-        // In remote mode, use tokens from server
-        // Independent mode doesn't currently track total tokens
-        self.remote_total_tokens
+        let totals = self.observed_session_tokens();
+        (!self.cost.tokens_partial()
+            && (self.remote_total_tokens.is_some()
+                || self.cost.observed_tokens
+                || totals != (0, 0)))
+            .then_some(totals)
     }
 
     fn session_compaction_count(&self) -> usize {
@@ -976,6 +976,10 @@ impl crate::tui::TuiState for App {
 
     fn is_replay(&self) -> bool {
         self.is_replay
+    }
+
+    fn replay_snapshot(&self) -> Option<&super::ReplayFacts> {
+        self.replay_facts().filter(|f| self.is_replay && f.snapshot)
     }
 
     fn diff_mode(&self) -> crate::config::DiffDisplayMode {
@@ -1461,6 +1465,9 @@ impl crate::tui::TuiState for App {
                     provider: crate::tui::info_widget::UsageProvider::CostBased,
                     available: true,
                     total_cost: cost as f32,
+                    tokens_partial: self
+                        .replay_facts()
+                        .is_none_or(|f| f.input_tokens.is_none() || f.output_tokens.is_none()),
                     input_tokens: self
                         .replay_facts()
                         .and_then(|f| f.input_tokens)
@@ -1470,6 +1477,22 @@ impl crate::tui::TuiState for App {
                         .and_then(|f| f.output_tokens)
                         .unwrap_or(0),
                     ..Default::default()
+                })
+                .or_else(|| {
+                    let (input_tokens, output_tokens) = self.observed_session_tokens();
+                    (self.cost.priced
+                        || input_tokens > 0
+                        || output_tokens > 0
+                        || self.cost.tokens_partial())
+                    .then(|| crate::tui::info_widget::UsageInfo {
+                        provider: crate::tui::info_widget::UsageProvider::CostBased,
+                        available: self.cost.priced && self.cost.price_available(),
+                        total_cost: self.cost.total_cost as f32,
+                        tokens_partial: self.cost.tokens_partial(),
+                        input_tokens,
+                        output_tokens,
+                        ..Default::default()
+                    })
                 });
             return crate::tui::info_widget::InfoWidgetData {
                 model: self.session.model.clone(),

@@ -42,7 +42,7 @@ pub(super) fn render_usage_widget(data: &InfoWidgetData, inner: Rect) -> Framed 
             info,
         );
     }
-    if !info.available {
+    if !info.should_render() {
         return if matches!(info.provider, UsageProvider::Anthropic) {
             with_account_hint(
                 Framed::body(vec![Line::from("Usage unavailable")])
@@ -56,32 +56,20 @@ pub(super) fn render_usage_widget(data: &InfoWidgetData, inner: Rect) -> Framed 
     }
 
     match info.provider {
-        UsageProvider::Copilot => Framed::body(vec![Line::from(vec![Span::styled(
-            format!(
-                "{} in + {} out",
-                format_tokens(info.input_tokens),
-                format_tokens(info.output_tokens)
-            ),
-            Style::default().fg(rgb(140, 140, 150)),
-        )])])
-        .title(frame::label("Copilot tokens"))
-        .footer(frame::dim(token_output_share(info))),
-        UsageProvider::CostBased => Framed::body(vec![Line::from(vec![Span::styled(
-            format!(
-                "{} in + {} out",
-                format_tokens(info.input_tokens),
-                format_tokens(info.output_tokens)
-            ),
-            Style::default().fg(rgb(140, 140, 150)),
-        )])])
-        .title(Line::from(vec![
-            Span::styled("💰 ", Style::default().fg(rgb(140, 180, 255))),
-            Span::styled(
-                format!("${:.4}", info.total_cost),
-                Style::default().fg(rgb(180, 180, 190)).bold(),
-            ),
-        ]))
-        .footer(frame::dim(cost_rate(info))),
+        UsageProvider::Copilot | UsageProvider::CostBased => {
+            let title = if info.provider == UsageProvider::Copilot {
+                "Copilot tokens"
+            } else {
+                "API tokens"
+            };
+            let footer = info
+                .token_caveat()
+                .map(str::to_owned)
+                .unwrap_or_else(|| token_output_share(info));
+            Framed::body(vec![token_line(info, inner.width, None)])
+                .title(frame::label(title))
+                .footer(frame::dim(footer))
+        }
         _ => {
             let five_hr_used = (info.five_hour * 100.0).round().clamp(0.0, 100.0) as u8;
             let seven_day_used = (info.seven_day * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -163,6 +151,40 @@ fn with_account_hint(mut framed: Framed, info: &UsageInfo) -> Framed {
     }
 }
 
+/// The standalone widget has a footer for the caveat. In a narrow overview put
+/// it first so truncation never makes a partial report look complete.
+fn token_line(info: &UsageInfo, width: u16, caveat: Option<&str>) -> Line<'static> {
+    let width = usize::from(width);
+    let count = |tokens| {
+        if info.tokens_partial && tokens == 0 {
+            "?".to_owned()
+        } else {
+            format_tokens(tokens)
+        }
+    };
+    let input = count(info.input_tokens);
+    let output = count(info.output_tokens);
+    let counts = format!("{input} in + {output} out");
+    let text = match caveat {
+        Some(note) if note.width() + 3 + counts.width() <= width => format!("{counts} · {note}"),
+        Some(note) => {
+            let pair = format!("↑{input} ↓{output}");
+            let label = if note.width() + 1 + pair.width() <= width {
+                note
+            } else if info.tokens_partial {
+                "partial"
+            } else {
+                "price?"
+            };
+            format!("{label} {pair}")
+        }
+        None if counts.width() > width => format!("↑{input} ↓{output}"),
+        None => counts,
+    };
+    let line = Line::from(Span::styled(text, Style::default().fg(rgb(140, 140, 150))));
+    jcode_tui_render::truncate_line_with_ellipsis_to_width(&line, width)
+}
+
 fn token_output_share(info: &UsageInfo) -> String {
     let total = info.input_tokens as f64 + info.output_tokens as f64;
     if total == 0.0 {
@@ -220,7 +242,7 @@ pub(super) fn render_usage_compact(
         }
         return lines;
     }
-    if !info.available {
+    if !info.should_render() {
         return if matches!(info.provider, UsageProvider::Anthropic) {
             vec![usage_unavailable_line()]
         } else {
@@ -228,48 +250,26 @@ pub(super) fn render_usage_compact(
         };
     }
 
-    if matches!(info.provider, UsageProvider::CostBased) {
-        let mut text = format!(
-            "${:.4} · {} in + {} out",
-            info.total_cost,
-            format_tokens(info.input_tokens),
-            format_tokens(info.output_tokens)
-        );
+    if matches!(
+        info.provider,
+        UsageProvider::CostBased | UsageProvider::Copilot
+    ) {
+        let line = token_line(info, width, info.token_caveat());
         // Session avg tok/s rides the same row when the budget fits;
         // chrome must not wrap, so drop it instead of truncating mid-word.
-        if let Some(part) = session_avg_tok_s
+        let base_width = line.width();
+        let suffix = session_avg_tok_s
             .filter(|tps| tps.is_finite() && *tps > 0.0)
             .map(|tps| format!(" · {tps:.0} avg tok/s"))
             .filter(|part| {
-                UnicodeWidthStr::width(text.as_str()) + UnicodeWidthStr::width(part.as_str())
-                    <= usize::from(width)
-            })
-        {
-            text.push_str(&part);
+                base_width + UnicodeWidthStr::width(part.as_str()) <= usize::from(width)
+            });
+        let mut line = line;
+        if let Some(part) = suffix {
+            line.spans
+                .push(Span::styled(part, Style::default().fg(rgb(140, 140, 150))));
         }
-        return vec![Line::from(vec![Span::styled(
-            text,
-            Style::default().fg(rgb(140, 140, 150)),
-        )])];
-    }
-
-    // Copilot has no quota bars; the token counts are the whole fact, and
-    // folding UsageLimits into the overview must not hide them.
-    if matches!(info.provider, UsageProvider::Copilot) {
-        let line = Line::from(vec![
-            Span::styled("Copilot: ", Style::default().fg(rgb(180, 180, 190)).bold()),
-            Span::styled(
-                format!(
-                    "{} in + {} out",
-                    format_tokens(info.input_tokens),
-                    format_tokens(info.output_tokens)
-                ),
-                Style::default().fg(rgb(140, 140, 150)),
-            ),
-        ]);
-        let fitted = frame::fit(&line, usize::from(width))
-            .unwrap_or_else(|| Line::from(Span::styled("", Style::default())));
-        return vec![fitted];
+        return vec![line];
     }
 
     let five_hr_used = (info.five_hour * 100.0).round().clamp(0.0, 100.0) as u8;
@@ -619,6 +619,26 @@ mod tests {
             .iter()
             .map(|span| span.content.as_ref())
             .collect()
+    }
+
+    #[test]
+    fn partial_copilot_tokens_do_not_imply_a_cost_or_output_share() {
+        let info = UsageInfo {
+            provider: UsageProvider::Copilot,
+            available: true,
+            tokens_partial: true,
+            input_tokens: 42,
+            ..Default::default()
+        };
+        let rows = render_usage_compact(&info, 40, false, None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(line_text(&rows[0]), "42 in + ? out · partial tokens");
+        let data = InfoWidgetData {
+            usage_info: Some(info),
+            ..Default::default()
+        };
+        let card = render_usage_widget(&data, Rect::new(0, 0, 27, 1));
+        assert_eq!(line_text(card.footer.as_ref().unwrap()), "partial tokens");
     }
 
     #[test]

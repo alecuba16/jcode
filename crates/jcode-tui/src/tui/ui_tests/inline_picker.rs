@@ -179,7 +179,7 @@ fn model_suggestions_replace_box_above_input_in_preview_and_focused_modes() {
 }
 
 #[test]
-fn model_suggestions_keep_selection_visible_on_short_terminals() {
+fn model_suggestions_show_up_to_sixteen_options_and_keep_selection_visible() {
     let mut state = model_picker_state();
     let picker = state.inline_interactive_state.as_mut().unwrap();
     picker.entries = (0..20)
@@ -198,10 +198,14 @@ fn model_suggestions_keep_selection_visible_on_short_terminals() {
     let hint_text = hint_only.join("\n");
     assert!(hint_text.contains("Ctrl+T target"), "{hint_text}");
     assert!(!hint_text.contains("custom-model"), "{hint_text}");
-    for height in [2, 3, 10] {
-        let lines = render_model_suggestions(&state, 120, 20, height);
+    // Model-kind rows use the wider sixteen-row limit; the reserved hint row
+    // and the "+N more" indicator ride along without wrapping.
+    for (height, options) in [(2usize, 1usize), (3, 2), (10, 9), (17, 16), (30, 16)] {
+        let lines = render_model_suggestions(&state, 120, 32, height);
         let text = lines.join("\n");
+        assert_eq!(text.matches("custom-model-").count(), options, "{text}");
         assert!(text.contains("▸ custom-model-17"), "{text}");
+        assert!(text.contains("+2 more"), "{text}");
         assert!(
             lines[height as usize..]
                 .iter()

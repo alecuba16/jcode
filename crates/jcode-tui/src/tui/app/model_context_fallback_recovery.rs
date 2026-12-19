@@ -18,6 +18,116 @@ fn hosted_result_unconfirmed(reason: &str) -> bool {
 }
 
 impl App {
+    fn exhausted_during_turn(&self, method: &str) -> bool {
+        jcode_provider_core::route_pool_key(method).is_some_and(|key| {
+            self.automatic_failover_targets
+                .iter()
+                .any(|attempt| attempt.exhausted_account.as_ref() == Some(&key))
+        })
+    }
+
+    fn failover_countdown_message(to_label: &str) -> String {
+        format!("↪ Switching to {to_label} in 3s. Esc to cancel.")
+    }
+
+    fn failover_switching_message(to_label: &str) -> String {
+        format!("↪ Switching to {to_label} and retrying.")
+    }
+
+    pub(in super::super) const HOSTED_QUOTA_NOTICE: &str = concat!(
+        "Jcode received your message, but this account is out of quota. ",
+        "Check /account for the reset or use /model to choose a different account, not just a different model."
+    );
+    const ACCOUNT_RETRY_TITLE: &str = "Account failover";
+
+    fn failover_notice_index(&self, matches: impl Fn(&DisplayMessage) -> bool) -> Option<usize> {
+        self.display_messages
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, message)| message.role != "user")
+            .find_map(|(idx, message)| {
+                (message.role == "system" && matches(message)).then_some(idx)
+            })
+    }
+
+    /// Return the position of the switch so notices arriving during the
+    /// acknowledgement wait cannot be mistaken for its original cause.
+    pub(super) fn remove_failover_switching_message(&mut self) -> usize {
+        if let Some(idx) = self.failover_notice_index(|message| {
+            message.content.starts_with("↪ Switching to ")
+                && message.content.ends_with(" and retrying.")
+        }) {
+            self.remove_display_message(idx);
+            return idx;
+        }
+        self.display_messages.len()
+    }
+
+    /// Fold only the spent account's error into the switch notice.
+    fn take_failover_cause(&mut self) -> &'static str {
+        let end = self.remove_failover_switching_message();
+        if self.display_messages[..end].last().is_some_and(|message| {
+            message.role == "error"
+                && (message.content == Self::HOSTED_QUOTA_NOTICE
+                    || jcode_provider_core::is_definitive_usage_exhaustion(&message.content))
+        }) {
+            self.remove_display_message(end - 1);
+            "Usage limit reached. "
+        } else {
+            ""
+        }
+    }
+
+    pub(in super::super) fn confirmed_failover_message(
+        &mut self,
+        model: &str,
+        suffix: &str,
+    ) -> String {
+        let cause = self.take_failover_cause();
+        format!("✓ {cause}Switched to model: {model}{suffix}. Retrying.")
+    }
+
+    pub(in super::super) fn confirm_serverless_account_failover(&mut self, account: &str) {
+        let cause = self.take_failover_cause();
+        self.push_display_message(
+            DisplayMessage::system(format!("✓ {cause}Switched to account {account}."))
+                .with_title(Self::ACCOUNT_RETRY_TITLE),
+        );
+    }
+
+    /// Only report retrying after the transport accepted the resend. Consume
+    /// the marker once so a later manual resend still gets its own notice.
+    pub(in super::super) fn finish_account_retry_notice(&mut self, sent: bool) -> bool {
+        if !self.is_serverless_session() || self.automatic_failover_targets.is_empty() {
+            return false;
+        }
+        let Some(idx) = self.failover_notice_index(|message| {
+            message.title.as_deref() == Some(Self::ACCOUNT_RETRY_TITLE)
+        }) else {
+            return false;
+        };
+        let mut content = self.display_messages[idx].content.clone();
+        if sent {
+            content.push_str(" Retrying.");
+        }
+        self.replace_display_message_title_and_content(idx, None, content)
+    }
+
+    /// The countdown line is only meaningful while the countdown runs. Once the
+    /// switch happens (or is canceled), drop it so the transcript keeps just the
+    /// outcome rather than how long we waited.
+    pub(super) fn remove_failover_countdown_message(&mut self, to_label: &str) {
+        let countdown = Self::failover_countdown_message(to_label);
+        if let Some(idx) = self
+            .display_messages
+            .iter()
+            .rposition(|message| message.role == "system" && message.content == countdown)
+        {
+            self.remove_display_message(idx);
+        }
+    }
+
     /// History names the transport (`serverless`), not the provider family.
     /// A new TUI session stub may not have any route yet. Without the live
     /// label the first pooled login can be offered as its own replacement.
@@ -139,7 +249,12 @@ impl App {
         {
             return false;
         }
-        let routes = self.fallback_candidate_routes();
+        let mut routes = self.fallback_candidate_routes();
+        if self.is_serverless_session() && !self.automatic_failover_targets.is_empty() {
+            // Filter before ranking, so a spent first choice cannot hide a
+            // healthy third account, even under a different model name.
+            routes.retain(|route| !self.exhausted_during_turn(&route.api_method));
+        }
         let current_model = self.current_model_for_fallback();
         let current_provider = self.current_provider_label_for_fallback();
         let current_api_method = self.fallback_source_method(&current_model);
@@ -396,7 +511,14 @@ impl App {
                 let Some(target) = prompt.target_route.as_ref() else {
                     return;
                 };
-                if self.automatic_failover_targets.contains(target)
+                if self
+                    .automatic_failover_targets
+                    .iter()
+                    .any(|attempt| &attempt.target == target)
+                    || (self.is_serverless_session()
+                        && target
+                            .split_once(':')
+                            .is_some_and(|(method, _)| self.exhausted_during_turn(method)))
                     || self.automatic_failover_targets.len() >= usize::from(auto_retry_max_attempts)
                 {
                     self.automatic_failover_stopped = true;
@@ -414,7 +536,19 @@ impl App {
                 // fallback must not create an instantaneous account loop.
                 let immediate = config.exhausted_usage_immediate_failover
                     && self.automatic_failover_targets.is_empty();
-                self.automatic_failover_targets.push(target.clone());
+                let exhausted_account = if self.is_serverless_session()
+                    && jcode_provider_core::is_definitive_usage_exhaustion(&prompt.reason)
+                {
+                    let method = self.fallback_source_method(&self.current_model_for_fallback());
+                    jcode_provider_core::route_pool_key(&method)
+                } else {
+                    None
+                };
+                self.automatic_failover_targets
+                    .push(AutomaticFailoverAttempt {
+                        exhausted_account,
+                        target: target.clone(),
+                    });
                 self.pending_provider_failover = Some(super::super::PendingProviderFailover {
                     prompt: prompt.clone(),
                     deadline: Instant::now() + Duration::from_secs(if immediate { 0 } else { 3 }),

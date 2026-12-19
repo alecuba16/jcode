@@ -138,6 +138,7 @@ fn run_azure(base: String) -> Vec<Result<StreamEvent>> {
                 "deployment".into(),
                 false,
                 "openrouter::test-scope".to_string(),
+                None,
             ),
         )
         .await

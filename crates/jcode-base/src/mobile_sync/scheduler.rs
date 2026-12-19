@@ -54,18 +54,16 @@ struct Job {
 }
 
 /// One-shot sync result, never stored in bulk.
-#[allow(clippy::large_enum_variant)]
 enum Outcome {
-    Uploaded(Box<Uploaded>),
+    Uploaded {
+        transcript: Option<SessionProgress>,
+        cursor: Option<Box<journal::Cursor>>,
+        sidecars: Option<todo_payload::Sidecars>,
+    },
     Skipped(Option<SessionProgress>),
     Failed(Option<Accepted>),
     LoadError,
     Disabled,
-}
-
-struct Uploaded {
-    transcript: Option<(SessionProgress, Option<journal::Cursor>)>,
-    sidecars: Option<todo_payload::Sidecars>,
 }
 
 struct Finished {
@@ -81,7 +79,7 @@ impl Job {
         let mut sent = 0;
         let outcome = self.publish(target, &mut sent).await;
         timing.outcome = match outcome {
-            Outcome::Uploaded(_) => "success",
+            Outcome::Uploaded { .. } => "success",
             Outcome::Skipped(_) => "skipped_empty_or_debug",
             Outcome::Failed(_) => "error",
             Outcome::LoadError => "load_error",
@@ -116,6 +114,7 @@ impl Job {
         let journal::Prepared {
             session,
             mut messages,
+            loaded_snapshot,
             uploaded,
             fingerprint,
             cursor,
@@ -164,6 +163,16 @@ impl Job {
         };
         // Neither raw messages nor large replay/context vectors survive HTTP.
         drop(session);
+        // A cold read of a large checkpoint can strand hundreds of MiB in
+        // allocator arenas while the otherwise idle daemon waits for HTTP.
+        // Skip the process-wide check on normal journal and sidecar updates.
+        if loaded_snapshot && body.transcript_bytes.is_some_and(|n| n >= 8 * 1024 * 1024) {
+            crate::process_memory::release_retained_heap_if_excessive(
+                "mobile_sync_snapshot",
+                crate::process_memory::retention_trim_threshold_bytes(),
+                Duration::from_secs(10),
+            );
+        }
         let offset = self
             .accepted
             .as_ref()
@@ -198,12 +207,13 @@ impl Job {
             }
             *sent += chunk.len();
         }
-        Outcome::Uploaded(Box::new(Uploaded {
-            transcript: (!self.metadata_only).then_some((next, cursor)),
+        Outcome::Uploaded {
+            transcript: (!self.metadata_only).then_some(next),
+            cursor: cursor.map(Box::new),
             // A long chunked upload still only ACKs the snapshot it sent,
             // not a newer sidecar written while the requests were in flight.
             sidecars: todos.sidecars,
-        }))
+        }
     }
 }
 
@@ -259,13 +269,13 @@ pub(super) async fn run(
                     running.remove(&id);
                     report.messages_uploaded += sent;
                     match outcome {
-                        Outcome::Uploaded(uploaded) => {
+                        Outcome::Uploaded { transcript, cursor, sidecars } => {
                             memory.failures.remove(&id);
-                            if let Some(sent) = uploaded.sidecars {
+                            if let Some(sent) = sidecars {
                                 memory.todos.remember(&id, sent);
                             }
-                            if let Some((progress, cursor)) = uploaded.transcript {
-                                memory.journals.remember(&id, cursor);
+                            memory.journals.remember(&id, cursor.map(|cursor| *cursor));
+                            if let Some(progress) = transcript {
                                 updates.insert(id, progress);
                             }
                             report.sessions_uploaded += 1;
@@ -369,11 +379,9 @@ pub(super) async fn run(
             .or_else(|| state.sessions.get(&id))
             .map_or_else(SessionProgress::default, Clone::clone);
         let metadata_only = !fresh && matches(&progress);
-        let cursor = if metadata_only {
-            None
-        } else {
-            memory.journals.take(&id).filter(|_| fresh)
-        };
+        // The periodic owner may be a different process from the writer.
+        // Let the cursor validate the durable ACK, even without a local hint.
+        let cursor = memory.journals.take(&id);
         running.insert(id.clone());
         requests.push(
             Job {

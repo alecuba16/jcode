@@ -132,9 +132,9 @@ fn infer_selfdev_action_from_display_text(text: Option<&str>) -> Option<&'static
 #[path = "ui_tools/batch.rs"]
 mod batch;
 
-pub(super) use batch::ToolStatus;
 #[cfg(test)]
 pub(super) use batch::parse_batch_sub_outputs;
+pub(super) use batch::{ToolStatus, summarize_batch_running_tools_compact};
 pub(crate) use batch::{batch_subcall_intent, batch_subcall_params};
 
 #[path = "ui_tools/patch_summary.rs"]
@@ -352,15 +352,168 @@ fn truncate_path_with_suffix(path: &str, suffix: &str, max_width: usize) -> Stri
     )
 }
 
-pub(super) fn batch_subcall_index(id: &str) -> Option<usize> {
-    let index = id.strip_prefix("batch-")?.split('-').next()?;
-    match index.parse::<usize>() {
-        Ok(index) => Some(index),
-        Err(error) => {
-            crate::logging::debug(&format!("Invalid batch subcall index: {error}"));
-            None
+fn is_search_token_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-')
+}
+
+fn best_search_token_range(s: &str) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize, usize)> = None;
+    let mut current_start: Option<usize> = None;
+
+    for (idx, ch) in s.char_indices() {
+        if is_search_token_char(ch) {
+            current_start.get_or_insert(idx);
+        } else if let Some(start) = current_start.take() {
+            let end = idx;
+            let width = UnicodeWidthStr::width(&s[start..end]);
+            if width >= 4 {
+                match best {
+                    Some((_, _, best_width)) if best_width >= width => {}
+                    _ => best = Some((start, end, width)),
+                }
+            }
         }
     }
+
+    if let Some(start) = current_start {
+        let end = s.len();
+        let width = UnicodeWidthStr::width(&s[start..end]);
+        if width >= 4 {
+            match best {
+                Some((_, _, best_width)) if best_width >= width => {}
+                _ => best = Some((start, end, width)),
+            }
+        }
+    }
+
+    best.map(|(start, end, _)| (start, end))
+}
+
+fn truncate_focus_token_display(s: &str, max_width: usize) -> String {
+    if UnicodeWidthStr::width(s) <= max_width {
+        return s.to_string();
+    }
+
+    let Some((start, end)) = best_search_token_range(s) else {
+        return truncate_middle_display(s, max_width);
+    };
+
+    let token = &s[start..end];
+    let token_width = UnicodeWidthStr::width(token);
+    if token_width >= max_width {
+        return truncate_middle_display(token, max_width);
+    }
+
+    let left_full = &s[..start];
+    let right_full = &s[end..];
+    let remaining = max_width.saturating_sub(token_width);
+    let mut left_budget = remaining / 2;
+    let mut right_budget = remaining.saturating_sub(left_budget);
+
+    let mut left = display_suffix_by_width(left_full, left_budget);
+    let mut right = display_prefix_by_width(right_full, right_budget);
+    let mut left_marker = if left.len() < left_full.len() {
+        "…"
+    } else {
+        ""
+    };
+    let mut right_marker = if right.len() < right_full.len() {
+        "…"
+    } else {
+        ""
+    };
+
+    let mut current_width = UnicodeWidthStr::width(left_marker)
+        + UnicodeWidthStr::width(left)
+        + token_width
+        + UnicodeWidthStr::width(right)
+        + UnicodeWidthStr::width(right_marker);
+
+    while current_width > max_width {
+        if !right.is_empty() {
+            right_budget = right_budget.saturating_sub(1);
+            right = display_prefix_by_width(right_full, right_budget);
+        } else if !left.is_empty() {
+            left_budget = left_budget.saturating_sub(1);
+            left = display_suffix_by_width(left_full, left_budget);
+        } else if !right_marker.is_empty() {
+            right_marker = "";
+        } else if !left_marker.is_empty() {
+            left_marker = "";
+        } else {
+            break;
+        }
+        current_width = UnicodeWidthStr::width(left_marker)
+            + UnicodeWidthStr::width(left)
+            + token_width
+            + UnicodeWidthStr::width(right)
+            + UnicodeWidthStr::width(right_marker);
+    }
+
+    format!("{}{}{}{}{}", left_marker, left, token, right, right_marker)
+}
+
+fn truncate_regex_display(pattern: &str, max_width: usize) -> String {
+    truncate_focus_token_display(pattern, max_width)
+}
+
+fn truncate_query_display(query: &str, max_width: usize) -> String {
+    truncate_focus_token_display(query, max_width)
+}
+
+fn truncate_command_display(command: &str, max_width: usize) -> String {
+    if UnicodeWidthStr::width(command) <= max_width {
+        return command.to_string();
+    }
+    if max_width <= 1 {
+        return "…".to_string();
+    }
+
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    if tokens.len() >= 3 {
+        let candidates = [
+            format!(
+                "{} {} … {} {}",
+                tokens[0],
+                tokens[1],
+                tokens[tokens.len() - 2],
+                tokens[tokens.len() - 1]
+            ),
+            format!("{} {} … {}", tokens[0], tokens[1], tokens[tokens.len() - 1]),
+            format!("{} … {}", tokens[0], tokens[tokens.len() - 1]),
+        ];
+        for candidate in candidates {
+            if UnicodeWidthStr::width(candidate.as_str()) <= max_width {
+                return candidate;
+            }
+        }
+    }
+
+    truncate_middle_display(command, max_width)
+}
+
+fn truncate_url_display(url: &str, max_width: usize) -> String {
+    if UnicodeWidthStr::width(url) <= max_width {
+        return url.to_string();
+    }
+
+    if let Some((scheme, rest)) = url.split_once("://") {
+        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if path.is_empty() {
+            return truncate_middle_display(url, max_width);
+        }
+        let tail = path.rsplit('/').find(|seg| !seg.is_empty()).unwrap_or(path);
+        let candidate = format!("{}://{}/…/{}", scheme, host, tail);
+        if UnicodeWidthStr::width(candidate.as_str()) <= max_width {
+            return candidate;
+        }
+    }
+
+    truncate_middle_display(url, max_width)
+}
+
+fn truncate_identifier_display(value: &str, max_width: usize) -> String {
+    truncate_middle_display(value, max_width)
 }
 
 pub(super) fn is_memory_store_tool(tc: &ToolCall) -> bool {
@@ -1231,30 +1384,4 @@ pub(super) fn render_batch_subcall_line(
     }
 
     Line::from(spans)
-}
-
-pub(super) fn summarize_batch_running_tools_compact(running: &[ToolCall]) -> Option<String> {
-    if running.is_empty() {
-        return None;
-    }
-
-    let mut running_sorted = running.to_vec();
-    running_sorted.sort_by(|a, b| {
-        batch_subcall_index(&a.id)
-            .unwrap_or(usize::MAX)
-            .cmp(&batch_subcall_index(&b.id).unwrap_or(usize::MAX))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-
-    let first = &running_sorted[0];
-    let label = match batch_subcall_index(&first.id) {
-        Some(idx) => format!("#{} {}", idx, first.name),
-        None => first.name.clone(),
-    };
-
-    if running_sorted.len() == 1 {
-        Some(label)
-    } else {
-        Some(format!("{} +{}", label, running_sorted.len() - 1))
-    }
 }

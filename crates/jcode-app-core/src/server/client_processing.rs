@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::session_manager::FailureCategory;
 
 // A client request ID is not a turn identity: clients can reuse it after cancel.
 pub(super) type ProcessingCompletion = (
@@ -195,6 +196,7 @@ mod delivered_replay_tests {
 /// Return true when an already echoed input was reused on a new route.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn start_processing_message(
+    sessions: &SessionAgents,
     retry: Option<&mut account_retry::AccountRetry>,
     message: ProcessingMessage,
     client_session_id: &str,
@@ -242,11 +244,15 @@ pub(super) async fn start_processing_message(
         Some(retry) => match retry.begin(&agent_guard, &message) {
             Ok(attempt) => attempt,
             Err(error) => {
-                let _ = client_event_tx.send(ServerEvent::Error {
+                if let Err(error) = client_event_tx.send(ServerEvent::Error {
                     id,
                     message: error.to_string(),
                     retry_after_secs: None,
-                });
+                }) {
+                    crate::logging::debug(&format!(
+                        "Client disconnected before account retry error delivery: {error}"
+                    ));
+                }
                 return false;
             }
         },
@@ -325,6 +331,11 @@ pub(super) async fn start_processing_message(
             client_session_id, id, error
         ));
     }
+    // A rejected request or a suppressed replay does not supersede the error.
+    if agent_guard.session_id() == client_session_id {
+        sessions.forget_turn_failure(client_session_id, None);
+    }
+    let sessions = Arc::downgrade(sessions);
     let status_title = agent_guard.session_display_title_or_name();
     drop(agent_guard);
 
@@ -433,10 +444,25 @@ pub(super) async fn start_processing_message(
         let _ = tx.send(ServerEvent::StatusDetail {
             detail: crate::protocol::turn_step_detail("waiting for agent to release session"),
         });
+        let failure = result
+            .as_ref()
+            .err()
+            .filter(|_| !server_reload_starting())
+            .and_then(|error| FailureCategory::classify(stop_reason, error));
+        let mut retry_ready = false;
         let (completion_report, push_body, push_title, push_dir, push_prompt) = {
             let agent = report_agent.lock().await;
+            // EOF can discard the actor's completion queue. Capture the final
+            // result here, before publishing the terminal, while this producer
+            // still owns both the lease and the exact transcript tail.
+            if let Some(category) = failure
+                && (reuse || agent.message_count() > start_message_index)
+                && let Some(sessions) = sessions.upgrade()
+            {
+                sessions.record_turn_failure(&push_session_id, &agent, &turn_lease, category);
+            }
             if let (Some(attempt), Err(error)) = (attempt, &result) {
-                attempt.failed(
+                retry_ready = attempt.failed(
                     &agent,
                     start_message_index,
                     &crate::util::format_error_chain(error),
@@ -506,6 +532,21 @@ pub(super) async fn start_processing_message(
                     Some(turn),
                 ),
             }
+        }
+        // The initial History can omit detailed routes. A fast gateway rejection
+        // can beat GetModelCatalog, leaving no named account to switch to. Put
+        // the local snapshot ahead of that error on the same ordered channel.
+        // Never hold the agent lock or delay an error on a slow catalog build.
+        if retry_ready
+            && let Ok(Some(catalog)) = tokio::time::timeout(
+                Duration::from_millis(250),
+                try_available_models_catalog_offloaded(&report_agent),
+            )
+            .await
+            && let Some(event) = catalog.live_event()
+            && tx.send(event.clone()).is_err()
+        {
+            crate::logging::debug("Client disconnected before account retry catalog delivery");
         }
         // Keep the terminal event on the same ordered fanout channel as the
         // stream. Sending it later from the owning client's event loop could
@@ -594,6 +635,13 @@ pub(super) async fn cancel_processing_message(
         .as_deref()
         .unwrap_or(session_control.session_id.as_str())
         .to_string();
+    // Stop can race reporting after the stream's guard has gone. Only discard
+    // this turn's record, never a successor's failure.
+    let forget_cancelled_failure = || {
+        if let (Some(sessions), Some(owner)) = (sessions, identity.as_ref()) {
+            sessions.forget_turn_failure(&session_label, Some(owner));
+        }
+    };
     // Cancel only the addressed session. Workers have independent turns.
     crate::logging::info(&format!(
         "SERVER_INTERRUPT_CANCEL_RECEIVED request_id={:?} session={} control_session={} client_processing={} message_id={:?} has_task={} decoded_age_ms={:?}",
@@ -670,6 +718,7 @@ pub(super) async fn cancel_processing_message(
                 }
             }
         }
+        forget_cancelled_failure();
         // Only clear the cancel we fired: a newer cancel (repeated Esc, jade
         // relay, another connection) must not be erased before its target
         // observes it (issue #428).
@@ -742,6 +791,7 @@ pub(super) async fn cancel_processing_message(
             let _ = client_event_tx.send(stopped);
         }
         let cancel_epoch = session_control.request_cancel();
+        forget_cancelled_failure();
         let reset_control = session_control.clone();
         tokio::spawn(async move {
             // The running turn is not owned by this connection (post-reload

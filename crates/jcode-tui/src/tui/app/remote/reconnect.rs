@@ -306,7 +306,7 @@ async fn wait_for_reload_handoff_before_reconnect(
     bus: &mut broadcast::Receiver<BusEvent>,
     state: &mut RemoteRunState,
 ) -> Result<Option<ConnectOutcome>> {
-    if !reload_handoff_active(state) {
+    if app.awaiting_local_history() || !reload_handoff_active(state) {
         return Ok(None);
     }
 
@@ -329,7 +329,7 @@ async fn wait_for_reload_handoff_before_reconnect(
         .as_deref()
         .unwrap_or("server reload in progress");
     set_disconnect_status_message(app, state, reload_wait_status_message(app, state, detail));
-    terminal.draw(|frame| crate::tui::ui::draw(frame, app))?;
+    app.draw_connecting(terminal)?;
 
     let socket_path = crate::server::socket_path();
     match crate::server::inspect_reload_wait_status(
@@ -428,7 +428,7 @@ async fn recover_reloading_server(
         app.push_display_message(DisplayMessage::system(content));
         state.disconnect_msg_idx = Some(app.display_messages.len() - 1);
     }
-    terminal.draw(|frame| crate::tui::ui::draw(frame, app))?;
+    app.draw_connecting(terminal)?;
 
     crate::logging::warn(&format!(
         "Reload reconnect failed definitively ({}); spawning a replacement server",
@@ -479,7 +479,7 @@ async fn respawn_dead_server(
 
     let detail = "server is not running; starting a replacement server";
     set_disconnect_status_message(app, state, reconnect_status_message(app, state, detail));
-    terminal.draw(|frame| crate::tui::ui::draw(frame, app))?;
+    app.draw_connecting(terminal)?;
     crate::logging::warn(&format!(
         "Reconnect: no live server after {} attempts; spawning a replacement server",
         state.reconnect_attempts
@@ -621,7 +621,7 @@ pub(in crate::tui::app) async fn connect_with_retry(
             };
 
             set_disconnect_status_message(app, state, msg_content);
-            terminal.draw(|frame| crate::tui::ui::draw(frame, app))?;
+            app.draw_connecting(terminal)?;
 
             if reload_handoff_active(state) {
                 let socket_path = crate::server::socket_path();
@@ -802,6 +802,7 @@ pub(in crate::tui::app) async fn handle_post_connect<B: ratatui::backend::Backen
         }
 
         let must_reload_client = !crate::tui::is_ssh_remote()
+            && !app.local_resume_needs_snapshot()
             && (state.server_reload_in_progress || app.has_newer_binary());
 
         if must_reload_client {
@@ -854,6 +855,7 @@ pub(in crate::tui::app) async fn handle_post_connect<B: ratatui::backend::Backen
         && !hints.has_client_reload_marker
         && !history_already_loaded;
     let same_session_reload_fast_path = !crate::tui::is_ssh_remote()
+        && !app.local_resume_needs_snapshot()
         && should_use_same_session_fast_path(
             state.reconnect_attempts > 0,
             session_to_resume,
@@ -976,7 +978,9 @@ pub(super) fn load_reload_reconnect_hints(
     app: &mut App,
     session_to_resume: Option<&str>,
 ) -> ReloadReconnectHints {
-    if crate::tui::is_ssh_remote() {
+    if crate::tui::is_ssh_remote()
+        || session_to_resume.is_some_and(|id| app.handles_local_recovery(id))
+    {
         return ReloadReconnectHints::default();
     }
     let reload_ctx_for_session = session_to_resume.and_then(|sid| {
@@ -1090,6 +1094,9 @@ pub(in crate::tui::app) fn finalize_reload_reconnect(
     hints: ReloadReconnectHints,
     reconnected_after_disconnect: bool,
 ) {
+    if session_to_resume.is_some_and(|id| app.handles_local_recovery(id)) {
+        return;
+    }
     let should_queue_reload_continuation = hints.reload_ctx_for_session.is_some();
     crate::logging::info(&format!(
         "Reload continuation check: should_queue={}, reload_info_empty={}, has_ctx={}, has_marker={}",

@@ -181,7 +181,7 @@ async fn stream_one(
             "OpenAI credentials changed before request, retrying"
         )));
     }
-    let mut usage_recorder = (!tenant).then(|| OAuthUsageRecorder::capture(&creds, request));
+    let mut usage_recorder = (!tenant).then(|| UsageRecorder::capture(&creds, request));
     let is_chatgpt_mode = !creds.refresh_token.is_empty() || creds.id_token.is_some();
     if is_chatgpt_mode && round.video.is_some() {
         return Err(OpenAIStreamFailure::Other(anyhow::anyhow!(
@@ -549,7 +549,7 @@ async fn stream_one(
                     return Ok(());
                 }
                 if let Some(recorder) = &mut usage_recorder {
-                    recorder.observe(&event).await;
+                    recorder.observe_and_send(&event, &tx).await;
                 }
                 if let Some(exchange) = round.video.as_deref_mut() {
                     exchange.observe(&mut event);

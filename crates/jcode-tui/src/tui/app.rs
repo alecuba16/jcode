@@ -110,6 +110,8 @@ mod jarvis_status;
 mod local;
 mod memory_optimize;
 mod misc_ui;
+mod session_usage;
+use session_usage::CostState;
 mod model_context;
 mod model_context_persist;
 use model_context_persist::PendingModelConfigPersist;
@@ -164,6 +166,7 @@ mod todo_completion;
 mod todos_view;
 mod wake_stats;
 pub(crate) use todos_view::pinned_todos_payload_for_session;
+pub(super) mod client_observation;
 mod experience;
 mod tui_lifecycle;
 mod tui_lifecycle_runtime;
@@ -383,6 +386,7 @@ struct ModelPickerBuildContext {
     current_provider: String,
     remote_provider_name: Option<String>,
     current_api_method: Option<String>,
+    serverless_account_key: Option<String>,
     current_effort: Option<String>,
     recent_authenticated_provider: Option<String>,
 }
@@ -401,6 +405,7 @@ struct ModelPickerCacheSignature {
     is_remote: bool,
     provider_name: String,
     current_model: String,
+    serverless_account_key: Option<String>,
     config_default_model: Option<String>,
     config_default_provider: Option<String>,
     reasoning_effort: Option<String>,
@@ -472,6 +477,14 @@ impl PendingDecision {
     pub fn selected_is_answer_row(&self) -> bool {
         self.selected == Self::ANSWER_ROW
     }
+}
+
+#[derive(Debug, Clone)]
+struct AutomaticFailoverAttempt {
+    /// A quota failure exhausts a login, not just one of its models. The
+    /// first failed account is not itself a target and must be remembered too.
+    exhausted_account: Option<String>,
+    target: String,
 }
 
 /// An interactive "switch to the next best model/method and resend" offer shown
@@ -962,41 +975,6 @@ struct StreamingProgress {
     streaming_tps_observed_elapsed: Duration,
 }
 
-/// A provider request can outlive both the render buffer and the KV cache
-/// baseline. Only a real request boundary resets these cumulative counters.
-#[derive(Debug, Default)]
-struct RemoteCallCost {
-    usage: jcode_provider_core::SimpleCompletionUsage,
-    /// Fixed before the first priced report, so even very small increments
-    /// are rounded once, not on every update to a large session total.
-    prior_total: Option<f32>,
-    /// Already included in `total_cost`, but still subject to correction.
-    amount: f32,
-    /// Captured at pricing time. Hosted, OAuth and replay never have a key.
-    spend_key: Option<String>,
-    closed: bool,
-}
-
-/// Accumulated session cost and cached per-model pricing.
-///
-/// Grouped out of [`App`]. `total_cost` accrues across the session; the cached
-/// price fields memoize the active model's pricing so they are re-resolved only
-/// when `cached_price_model` no longer matches the current model.
-#[derive(Debug, Default)]
-struct CostState {
-    // Total cost in USD (for API-key providers)
-    total_cost: f32,
-    remote_call: RemoteCallCost,
-    spend_writes: Vec<std::thread::JoinHandle<()>>,
-    // Cached pricing (input $/1M tokens, output $/1M tokens)
-    cached_prompt_price: Option<f32>,
-    cached_completion_price: Option<f32>,
-    // Cached cache-read pricing ($/1M tokens), when known for the active model.
-    cached_cache_read_price: Option<f32>,
-    // Model the cached_*_price values were resolved for, so we re-resolve on switch.
-    cached_price_model: Option<String>,
-}
-
 /// State for an in-progress OAuth/API-key login flow triggered by `/login`.
 /// TUI Application state
 /// See [`App::advertised_history_base`].
@@ -1203,7 +1181,7 @@ pub struct App {
     pending_provider_failover: Option<PendingProviderFailover>,
     /// Automatic targets attempted for the logical user turn, including held
     /// resends. Never reset this merely because a retry starts a new API call.
-    automatic_failover_targets: Vec<String>,
+    automatic_failover_targets: Vec<AutomaticFailoverAttempt>,
     automatic_failover_stopped: bool,
     // Interactive "switch to next best model/method and resend" offer surfaced
     // after a provider turn error; accepted with a keypress.
@@ -1217,6 +1195,8 @@ pub struct App {
     // (e.g. two ask_user calls inside one batch). They are answered in order
     // after the visible one resolves, so no question is silently dropped.
     pub(crate) pending_decision_queue: VecDeque<PendingDecision>,
+    // F2 is scoped to one failed request. Never mix it into the reload or user queues.
+    local_resume: Option<serverless_recovery::LocalResume>,
     // Remote sessions: the failed turn payload staged by an accepted fallback
     // offer, dispatched once the server confirms the route switch.
     pending_fallback_resend: Option<FallbackResendPayload>,
@@ -1448,6 +1428,7 @@ pub struct App {
     /// to an already-running shared server.
     pending_initial_model_spec: Option<String>,
     experience: experience::Survey,
+    observation: client_observation::Observation,
     pending_startup_transcript: Option<std::sync::mpsc::Receiver<StartupTranscript>>,
     /// Fingerprint of the locally rendered startup transcript, delivered by
     /// the startup transcript thread before display conversion so the
@@ -1590,8 +1571,10 @@ pub struct App {
     autoreview_enabled: bool,
     // Automatic end-of-turn judge toggle for this session
     autojudge_enabled: bool,
-    // Last requested `/improve` mode for this session.
+    // Last requested `/improve` or `/refactor` mode for this session.
     improve_mode: Option<ImproveMode>,
+    // Persist a submitted loop-mode change at this session's turn boundary.
+    pending_improve_mode_session: Option<String>,
     // Suppress duplicate memory injection messages for near-identical prompts.
     last_injected_memory_signature: Option<(String, Instant)>,
     // Swarm feature toggle for this session
@@ -2325,18 +2308,8 @@ impl App {
         let optimal_input_tokens = self.token_accounting.cache_next_optimal_input_tokens;
         // Context size includes the uncached tail, but the next cache-read
         // expectation must stop at the boundary actually read or written.
-        let effective_prompt_tokens = crate::tui::info_widget::effective_prompt_tokens(
-            &self.kv_cache_provider_name(),
-            self.streaming.streaming_input_tokens,
-            self.streaming.streaming_cache_read_tokens.unwrap_or(0),
-            self.streaming.streaming_cache_creation_tokens.unwrap_or(0),
-        );
-        let reusable_tokens = crate::compaction::reusable_cache_tokens_from_usage(
-            &self.kv_cache_provider_name(),
-            self.streaming.streaming_input_tokens,
-            self.streaming.streaming_cache_read_tokens,
-            self.streaming.streaming_cache_creation_tokens,
-        );
+        let effective_prompt_tokens = self.stream_prompt_tokens();
+        let reusable_tokens = self.stream_reusable_tokens();
         self.token_accounting.cache_next_optimal_input_tokens = Some(reusable_tokens);
 
         let request = self

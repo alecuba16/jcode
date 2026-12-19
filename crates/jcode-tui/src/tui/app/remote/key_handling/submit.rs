@@ -92,7 +92,16 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
         if let Some((command, args)) = ssh_runtime_command(trimmed)
             && (crate::tui::is_ssh_remote() || command == "poke")
         {
-            remote.runtime_command(command, args).await?;
+            if let Err(error) = remote.runtime_command(command, args).await {
+                // Keep the slash draft when the daemon write fails instead of
+                // unwinding the event loop or claiming the command was sent.
+                super::input_dispatch::restore_prepared_remote_input(app, prepared);
+                app.push_display_message(DisplayMessage::error(format!(
+                    "Failed to send {command}: {error}"
+                )));
+                app.set_status_notice("Command not sent. Draft restored.");
+                return Ok(());
+            }
             app.set_status_notice(format!("Requested remote {command}"));
             return Ok(());
         }
@@ -643,7 +652,7 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
             app.pending_images.clear();
             app.clear_inline_image_state();
             app.clear_streaming_render_state();
-            app.clear_live_usage_state();
+            app.reset_session_usage();
             // Full transcript discard: diagrams and side panel pages
             // are both orphaned (same rationale as
             // reset_current_session; side panel is #605).

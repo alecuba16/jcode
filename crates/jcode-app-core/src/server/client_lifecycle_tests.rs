@@ -314,6 +314,7 @@ fn subscribe_request(working_dir: Option<&str>) -> Request {
         working_dir: working_dir.map(str::to_string),
         selfdev: None,
         target_session_id: None,
+        require_live: false,
         client_instance_id: None,
         client_has_local_history: false,
         history_base: None,
@@ -421,7 +422,6 @@ fn server_reload_starting_is_true_only_for_recent_starting_marker() {
 #[path = "client_lifecycle_tests/reload_starting.rs"]
 mod reload_starting;
 
-include!("client_lifecycle_tests/turn_lifecycle.rs");
 
 #[test]
 fn accepted_reload_recovery_continuation_marks_intent_delivered() -> anyhow::Result<()> {
@@ -478,6 +478,7 @@ fn accepted_reload_recovery_continuation_marks_intent_delivered() -> anyhow::Res
         let (swarm_event_tx, _) = broadcast::channel(8);
 
         start_processing_message(
+            &SessionAgents::default(),
             None,
             ProcessingMessage {
                 inline_html: false,
@@ -542,6 +543,7 @@ fn accepted_reload_recovery_continuation_marks_intent_delivered() -> anyhow::Res
         // real content is stripped and the content runs as a new prompt (see
         // delivered_replay_is_reminder_only), so it is not a no-op.
         start_processing_message(
+            &SessionAgents::default(),
             None,
             ProcessingMessage {
                 inline_html: false,
@@ -609,6 +611,7 @@ fn accepted_reload_recovery_continuation_marks_intent_delivered() -> anyhow::Res
                 )?;
             }
             start_processing_message(
+                &SessionAgents::default(),
                 None,
                 ProcessingMessage {
                     inline_html: false,
@@ -706,6 +709,7 @@ fn reload_starting_rejects_new_turns_for_multiple_sessions() {
             let mut processing_task = None;
 
             start_processing_message(
+                &SessionAgents::default(),
                 None,
                 ProcessingMessage {
                     inline_html: false,

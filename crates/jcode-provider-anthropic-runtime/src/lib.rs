@@ -2160,7 +2160,15 @@ async fn stream_response(
         while let Some(event) = parse_sse_event(&mut buffer) {
             let events = process_sse_event(&event, &mut sse_state, is_oauth);
             if event.event_type == "message_stop" {
-                usage_recording::record(usage_label, &request.model, &sse_state).await;
+                if !direct_transport.tenant
+                    && (is_oauth || direct_transport.auth_mode != "none")
+                    && let Some(receipt) =
+                        usage_recording::record(is_oauth, usage_label, &request.model, &sse_state)
+                            .await
+                    && tx.send(Ok(receipt)).await.is_err()
+                {
+                    return Ok(());
+                }
                 usage_recording::send_final_usage(&tx, &sse_state).await;
                 return Ok(());
             }
@@ -2245,6 +2253,7 @@ struct SseStreamState {
     cache_creation_input_tokens: Option<u64>,
     served_model: Option<String>,
     service_tier: Option<String>,
+    speed: Option<String>,
     cache_creation_5m: Option<u64>,
     cache_creation_1h: Option<u64>,
     /// Lowercased base id of the model we asked for, so `message_start` can flag

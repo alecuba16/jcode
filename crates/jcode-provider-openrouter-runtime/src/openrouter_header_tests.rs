@@ -78,6 +78,7 @@ fn config_header_overrides_apply_on_the_wire_and_replace_built_in_user_agent() {
             "m".to_string(),
             false,
             String::new(),
+            None,
         )
         .await;
         while events.recv().await.is_some() {}
@@ -142,6 +143,7 @@ fn empty_config_header_overrides_keep_default_headers() {
             "m".to_string(),
             false,
             String::new(),
+            None,
         )
         .await;
         while events.recv().await.is_some() {}
@@ -492,6 +494,7 @@ fn random_header_candidates_rotate_on_the_wire_and_beat_static() {
                 "m".to_string(),
                 false,
                 String::new(),
+                None,
             )
             .await;
             while events.recv().await.is_some() {}
@@ -561,6 +564,7 @@ fn random_header_rotation_window_holds_pick_across_requests() {
                 "m".to_string(),
                 false,
                 String::new(),
+                None,
             )
             .await;
             while events.recv().await.is_some() {}
@@ -630,6 +634,7 @@ fn disabled_rotation_sends_no_random_header() {
             "m".to_string(),
             false,
             String::new(),
+            None,
         )
         .await;
         while events.recv().await.is_some() {}

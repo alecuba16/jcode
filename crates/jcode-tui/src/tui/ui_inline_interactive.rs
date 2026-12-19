@@ -516,7 +516,13 @@ pub(super) fn model_suggestion_lines(
     // the visible rows instead.
     let hint_rows = usize::from(hint.is_some());
     let notice_rows = usize::from(notice.is_some() && available_rows > hint_rows + 1);
-    let visible = crate::tui::app::COMMAND_SUGGESTION_VISIBLE_LIMIT
+    const MODEL_SUGGESTION_VISIBLE_LIMIT: usize = 16;
+    let limit = if matches!(selected_entry.action, crate::tui::PickerAction::Model) {
+        MODEL_SUGGESTION_VISIBLE_LIMIT
+    } else {
+        crate::tui::app::COMMAND_SUGGESTION_VISIBLE_LIMIT
+    };
+    let visible = limit
         .min(available_rows.saturating_sub(hint_rows + notice_rows))
         .min(picker.filtered.len());
     if visible == 0 {

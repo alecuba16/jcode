@@ -1,3 +1,4 @@
+use super::messages::AttemptUsage;
 use super::response_recovery::MalformedToolCallInfo;
 use super::streaming::StreamUsageRecorder;
 use super::turn_streaming_mpsc::NetworkRecoveryAction;
@@ -216,6 +217,7 @@ impl Agent {
             self.provider.set_session_id(&self.session.id);
             self.provider
                 .set_soft_interrupt_queue(self.soft_interrupt_queue());
+            let mut usage = AttemptUsage::for_provider(self.provider.as_ref());
             let completion = tokio::select! {
                 biased;
                 _ = self.graceful_shutdown.notified() => break 'turn_loop,
@@ -299,10 +301,6 @@ impl Agent {
             let mut current_tool: Option<String> = None;
             let mut streaming_tools: HashMap<String, (ToolCall, String)> = HashMap::new();
             let mut generated_image_contexts: Vec<Vec<ContentBlock>> = Vec::new();
-            let mut usage_input: Option<u64> = None;
-            let mut usage_output: Option<u64> = None;
-            let mut usage_cache_read: Option<u64> = None;
-            let mut usage_cache_creation: Option<u64> = None;
             let mut usage_recorder = StreamUsageRecorder::new(&self.session.id);
             let mut saw_message_end = false;
             let mut stop_reason: Option<String> = None;
@@ -623,48 +621,30 @@ impl Agent {
                             }
                         }
                     }
+                    StreamEvent::InputIncludesCache(inclusive) => usage.observe_layout(inclusive),
+                    StreamEvent::MeteredCost(nanos) => usage.observe_cost(nanos),
                     StreamEvent::TokenUsage {
                         input_tokens,
                         output_tokens,
                         cache_read_input_tokens,
                         cache_creation_input_tokens,
                     } => {
-                        if let Some(input) = input_tokens {
-                            usage_input = Some(input);
-                        }
-                        if let Some(output) = output_tokens {
-                            usage_output = Some(output);
-                        }
-                        if cache_read_input_tokens.is_some() {
-                            usage_cache_read = cache_read_input_tokens;
-                        }
-                        if cache_creation_input_tokens.is_some() {
-                            usage_cache_creation = cache_creation_input_tokens;
-                        }
-                        usage_recorder.observe(
-                            self.provider.name(),
-                            &self.provider.model(),
-                            [
-                                usage_input,
-                                usage_output,
-                                usage_cache_read,
-                                usage_cache_creation,
-                            ],
+                        let accepted = usage.observe(
+                            self,
+                            &mut usage_recorder,
+                            input_tokens,
+                            output_tokens,
+                            cache_read_input_tokens,
+                            cache_creation_input_tokens,
                         );
-                        if let Some(input) = usage_input {
-                            self.update_compaction_usage_from_stream(
-                                input,
-                                usage_cache_read,
-                                usage_cache_creation,
-                            );
-                        }
-                        if trace {
+                        if accepted && trace {
+                            let [input, output, read, write] = usage.counters();
                             eprintln!(
                                 "[trace] token_usage input={} output={} cache_read={} cache_write={}",
-                                usage_input.unwrap_or(0),
-                                usage_output.unwrap_or(0),
-                                usage_cache_read.unwrap_or(0),
-                                usage_cache_creation.unwrap_or(0)
+                                input.unwrap_or(0),
+                                output.unwrap_or(0),
+                                read.unwrap_or(0),
+                                write.unwrap_or(0)
                             );
                         }
                     }
@@ -715,6 +695,7 @@ impl Agent {
                     // The provider already applied the serving identity. The
                     // non-interactive loop has no attached header to refresh.
                     StreamEvent::CacheObservation(_)
+                    | StreamEvent::CacheWriteTtls(_)
                     | StreamEvent::ServingAccount { .. }
                     | StreamEvent::ServingRoute { .. } => {}
                     StreamEvent::ServiceTier { tier, .. } => {
@@ -727,12 +708,9 @@ impl Agent {
                     }
                     StreamEvent::RetryRollback { attempt, max } => {
                         // Preserve reported usage from the failed attempt, but
-                        // never let its model or counters bleed into the retry.
+                        // never let its model, counters or cost bleed into the retry.
                         usage_recorder.finish();
-                        usage_input = None;
-                        usage_output = None;
-                        usage_cache_read = None;
-                        usage_cache_creation = None;
+                        usage.rollback();
                         // Transient transport fault mid-stream; the provider is
                         // replaying the request. Discard this attempt's partial
                         // output so the replay doesn't duplicate it in history.
@@ -928,6 +906,12 @@ impl Agent {
             network_recovery.record_success();
 
             let api_elapsed = api_start.elapsed();
+            let [
+                usage_input,
+                usage_output,
+                usage_cache_read,
+                usage_cache_creation,
+            ] = usage.counters();
             logging::info(&format!(
                 "API call complete in {:.2}s (input={} output={} cache_read={} cache_write={})",
                 api_elapsed.as_secs_f64(),
@@ -951,70 +935,16 @@ impl Agent {
                 ],
             );
 
-            if usage_input.is_some()
-                || usage_output.is_some()
-                || usage_cache_read.is_some()
-                || usage_cache_creation.is_some()
-            {
-                crate::telemetry::record_token_usage(
-                    usage_input.unwrap_or(0),
-                    usage_output.unwrap_or(0),
-                    usage_cache_read,
-                    usage_cache_creation,
-                );
-                let output = usage_output.unwrap_or(0);
-                let total = self
-                    .effective_context_tokens_from_usage(
-                        usage_input.unwrap_or(0),
-                        usage_cache_read,
-                        usage_cache_creation,
-                    )
-                    .saturating_add(output);
-                crate::session_metrics::record_token_usage(&self.session.id, total, output);
-                if usage_input.is_some() {
-                    crate::session_telemetry::save_context(
-                        &self.session,
-                        total.saturating_sub(output),
-                        Some(self.effective_context_budget().await),
-                        self.provider.name(),
-                        self.provider.active_resolved_credential(),
-                        self.provider.serving_oauth_account_label(),
-                    );
-                }
+            if !usage.is_empty() {
+                self.record_attempt_metrics(&usage).await;
             }
 
-            if print_output
-                && (usage_input.is_some()
-                    || usage_output.is_some()
-                    || usage_cache_read.is_some()
-                    || usage_cache_creation.is_some())
-            {
-                let input = usage_input.unwrap_or(0);
-                let output = usage_output.unwrap_or(0);
-                let cache_read = usage_cache_read.unwrap_or(0);
-                let cache_creation = usage_cache_creation.unwrap_or(0);
-                let cache_str = if usage_cache_read.is_some() || usage_cache_creation.is_some() {
-                    format!(
-                        " cache_read: {} cache_write: {}",
-                        cache_read, cache_creation
-                    )
-                } else {
-                    String::new()
-                };
-                print!(
-                    "\n[Tokens] upload: {} download: {}{}\n",
-                    input, output, cache_str
-                );
+            if print_output && !usage.is_empty() {
+                print!("\n{}\n", usage.token_summary());
                 io::stdout().flush()?;
             }
 
-            // Store usage for debug queries
-            self.last_usage = TokenUsage {
-                input_tokens: usage_input.unwrap_or(0),
-                output_tokens: usage_output.unwrap_or(0),
-                cache_read_input_tokens: usage_cache_read,
-                cache_creation_input_tokens: usage_cache_creation,
-            };
+            self.last_usage = usage.snapshot();
 
             let visible_text_is_empty = text_content.trim().is_empty();
 
@@ -1044,18 +974,7 @@ impl Agent {
 
             let assistant_message_id = if !content_blocks.is_empty() {
                 crate::telemetry::record_assistant_response();
-                let token_usage = Some(crate::session::StoredTokenUsage {
-                    prompt_tokens: Some(self.effective_context_tokens_from_usage(
-                        self.last_usage.input_tokens,
-                        self.last_usage.cache_read_input_tokens,
-                        self.last_usage.cache_creation_input_tokens,
-                    )),
-                    input_tokens: self.last_usage.input_tokens,
-                    output_tokens: self.last_usage.output_tokens,
-                    cache_read_input_tokens: self.last_usage.cache_read_input_tokens,
-                    cache_creation_input_tokens: self.last_usage.cache_creation_input_tokens,
-                    request_elapsed_ms: Some(api_elapsed.as_millis() as u64),
-                });
+                let token_usage = self.stored_token_usage(&usage, api_elapsed);
                 let message_id =
                     self.add_message_ext(Role::Assistant, content_blocks, None, token_usage);
                 self.push_embedding_snapshot_if_semantic(&text_content);

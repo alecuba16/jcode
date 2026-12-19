@@ -1837,39 +1837,38 @@ fn test_local_antigravity_model_picker_selection_preserves_antigravity_provider(
     });
 }
 
+fn select_openrouter_openai_effort(app: &mut App) {
+    let picker = app
+        .inline_interactive_state
+        .as_mut()
+        .expect("model picker should be open");
+    let model_idx = picker
+        .entries
+        .iter()
+        .position(|entry| entry.name == "gpt-5.4 (high)")
+        .expect("openrouter-backed OpenAI effort entry should be in picker");
+    let filtered_pos = picker
+        .filtered
+        .iter()
+        .position(|&i| i == model_idx)
+        .expect("entry should be in filtered list");
+
+    picker.selected = filtered_pos;
+    app.handle_key(KeyCode::Enter, KeyModifiers::empty())
+        .expect("model picker selection should succeed");
+}
+
 #[test]
 fn test_local_model_picker_openrouter_bare_openai_route_uses_openai_catalog_prefix() {
-    // Same ambient-profile hazard as the antigravity picker tests; hold the
-    // env lock so the openrouter-backed routes stay deterministic.
-    with_temp_jcode_home(|| {
-        let (mut app, set_model_calls) = create_openrouter_spec_capture_test_app();
-        app.open_model_picker();
-        wait_for_model_picker_load(&mut app);
+    let (mut app, set_model_calls) = create_openrouter_spec_capture_test_app();
+    app.open_model_picker();
+    wait_for_model_picker_load(&mut app);
+    select_openrouter_openai_effort(&mut app);
 
-        let picker = app
-            .inline_interactive_state
-            .as_ref()
-            .expect("model picker should be open");
-        let model_idx = picker
-            .entries
-            .iter()
-            .position(|entry| entry.name == "gpt-5.4 (high)")
-            .expect("openrouter-backed OpenAI effort entry should be in picker");
-        let filtered_pos = picker
-            .filtered
-            .iter()
-            .position(|&i| i == model_idx)
-            .expect("entry should be in filtered list");
-
-        app.inline_interactive_state.as_mut().unwrap().selected = filtered_pos;
-        app.handle_key(KeyCode::Enter, KeyModifiers::empty())
-            .expect("model picker selection should succeed");
-
-        assert_eq!(
-            set_model_calls.lock().unwrap().as_slice(),
-            ["openai/gpt-5.4@OpenAI"]
-        );
-    });
+    assert_eq!(
+        set_model_calls.lock().unwrap().as_slice(),
+        ["openai/gpt-5.4@OpenAI"]
+    );
 }
 
 #[test]
@@ -1883,25 +1882,7 @@ fn check_saved_openrouter_agent_model() {
     let (mut app, _set_model_calls) = create_openrouter_spec_capture_test_app();
 
     app.open_agent_model_picker(crate::tui::AgentModelTarget::Swarm);
-
-    let picker = app
-        .inline_interactive_state
-        .as_ref()
-        .expect("agent model picker should be open");
-    let model_idx = picker
-        .entries
-        .iter()
-        .position(|entry| entry.name == "gpt-5.4 (high)")
-        .expect("openrouter-backed OpenAI effort entry should be in picker");
-    let filtered_pos = picker
-        .filtered
-        .iter()
-        .position(|&i| i == model_idx)
-        .expect("entry should be in filtered list");
-
-    app.inline_interactive_state.as_mut().unwrap().selected = filtered_pos;
-    app.handle_key(KeyCode::Enter, KeyModifiers::empty())
-        .expect("agent model picker selection should succeed");
+    select_openrouter_openai_effort(&mut app);
 
     let last = app.display_messages.last().expect("display message");
     assert_eq!(last.role, "system");

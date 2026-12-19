@@ -40,6 +40,9 @@ fn handle_disconnected_local_command(app: &mut App, trimmed: &str) -> bool {
 }
 
 pub(super) fn queue_message_for_reconnect(app: &mut App) {
+    if app.intercept_login_or_chat_key() {
+        return;
+    }
     input::promote_dropped_images(app);
     let trimmed = app.input.trim().to_string();
     if trimmed.is_empty() {
@@ -104,6 +107,12 @@ fn handle_disconnected_key_internal(
     }
 
     if input::handle_scroll_overlay_key(app, code)? {
+        return Ok(());
+    }
+
+    // The relay may disappear after it delivered a terminal error. F2
+    // needs only the saved session, not a working connection to that relay.
+    if app.handle_local_resume_key(code, modifiers) {
         return Ok(());
     }
 

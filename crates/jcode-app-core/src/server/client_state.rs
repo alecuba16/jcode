@@ -26,7 +26,7 @@ const RELOAD_RESTORE_MARKER_MAX_AGE: Duration = Duration::from_secs(60);
 // An update hint makes the TUI defer applying History and request a forced
 // reload before attach. A new window must be able to join a busy daemon.
 fn advertise_reload() -> bool {
-    !super::reload::hosted_turn_running() && server_has_newer_binary()
+    !super::reload::hosted_reload_busy() && server_has_newer_binary()
 }
 
 #[path = "history_timing.rs"]
@@ -62,11 +62,11 @@ fn selected_provider_oauth_email(
 }
 
 fn optional_token_usage_totals(totals: TokenUsageTotals) -> Option<TokenUsageTotals> {
-    (totals.messages_with_token_usage > 0).then_some(totals)
+    totals.has_history().then_some(totals)
 }
 
 fn optional_total_tokens(totals: TokenUsageTotals) -> Option<(u64, u64)> {
-    (totals.messages_with_token_usage > 0).then_some((totals.input_tokens, totals.output_tokens))
+    Some((totals.prompt_tokens()?, totals.output_tokens))
 }
 
 static LAST_ATTACH_MODEL_PREFETCH: LazyLock<StdMutex<HashMap<String, Instant>>> =

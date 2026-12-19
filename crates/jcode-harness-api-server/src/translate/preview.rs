@@ -1,4 +1,6 @@
-use super::*;
+use super::BridgeState;
+use jcode_harness_api::HistoryMessage;
+use serde_json::Value;
 
 /// Flatten a stored message's `content` to plain text.
 ///

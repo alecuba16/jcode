@@ -585,10 +585,13 @@ fn parse_openai_response_event_inner(
             }
         }
         "response.incomplete" => {
+            if let Some(tier) = event.response.as_ref().and_then(extract_service_tier) {
+                pending.push_back(tier);
+            }
             let stop_reason = event
                 .response
                 .as_ref()
-                .and_then(extract_stop_reason_from_response)
+                .and_then(|response| extract_stop_reason_from_response(response, false))
                 .or_else(|| Some("incomplete".to_string()));
             if let Some(response) = event.response
                 && let Some(usage_event) = extract_usage_from_response(&response)
@@ -602,10 +605,15 @@ fn parse_openai_response_event_inner(
             if let Some(tier) = event.response.as_ref().and_then(extract_service_tier) {
                 pending.push_back(tier);
             }
+            // A progress message can precede a tool call in the same response.
+            // Marking that batch as truncated discards its calls and forces a
+            // full replay instead of answering them on the warm WebSocket.
+            let tools_complete =
+                !completed_tool_items.is_empty() && streaming_tool_calls.is_empty();
             let stop_reason = event
                 .response
                 .as_ref()
-                .and_then(extract_stop_reason_from_response);
+                .and_then(|response| extract_stop_reason_from_response(response, tools_complete));
             if let Some(response) = event.response
                 && let Some(usage_event) = extract_usage_from_response(&response)
             {
@@ -706,10 +714,12 @@ fn extract_last_assistant_message_phase(response: &Value) -> Option<String> {
     })
 }
 
-fn extract_stop_reason_from_response(response: &Value) -> Option<String> {
+fn extract_stop_reason_from_response(response: &Value, tools_complete: bool) -> Option<String> {
     let status = response.get("status").and_then(|v| v.as_str());
     if status == Some("completed") {
-        if extract_last_assistant_message_phase(response).as_deref() == Some("commentary") {
+        if !tools_complete
+            && extract_last_assistant_message_phase(response).as_deref() == Some("commentary")
+        {
             return Some("commentary".to_string());
         }
         return None;
@@ -1101,39 +1111,10 @@ impl OpenAIResponsesStream {
     }
 }
 
-fn extract_input_token_detail(usage: &Value, field: &str) -> Option<u64> {
-    // Fall back per field: an empty/null Responses detail object should not
-    // hide a value reported under the compatibility prompt_tokens_details key.
-    ["input_tokens_details", "prompt_tokens_details"]
-        .iter()
-        .find_map(|key| usage.get(key)?.get(field)?.as_u64())
-}
-
-/// Extract provider counters without converting inclusive OpenAI input totals.
-pub fn extract_usage_from_response(response: &Value) -> Option<StreamEvent> {
-    let usage = response.get("usage")?;
-    let input_tokens = usage.get("input_tokens").and_then(|v| v.as_u64());
-    let output_tokens = usage.get("output_tokens").and_then(|v| v.as_u64());
-    // OpenAI input_tokens is the total, including both cache-read and
-    // cache-write subsets. Do not add these details to it or infer writes from
-    // an uncached remainder: missing details mean unknown, not zero.
-    let cache_read_input_tokens = extract_input_token_detail(usage, "cached_tokens");
-    let cache_creation_input_tokens = extract_input_token_detail(usage, "cache_write_tokens");
-    if input_tokens.is_some()
-        || output_tokens.is_some()
-        || cache_read_input_tokens.is_some()
-        || cache_creation_input_tokens.is_some()
-    {
-        Some(StreamEvent::TokenUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_input_tokens,
-            cache_creation_input_tokens,
-        })
-    } else {
-        None
-    }
-}
+#[path = "stream_usage.rs"]
+mod usage;
+use usage::extract_input_token_detail;
+pub use usage::extract_usage_from_response;
 
 impl Stream for OpenAIResponsesStream {
     type Item = Result<StreamEvent>;

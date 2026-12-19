@@ -15,6 +15,8 @@ mod lifecycle;
 pub use concurrency::{ConcurrencySession, begin_concurrency_session};
 pub mod onboarding_trace;
 mod state_support;
+mod token_usage;
+pub use token_usage::{ProviderUsage, record_token_usage, record_token_usage_for_provider};
 mod usage_outbox;
 use chrono::{DateTime, NaiveDate, Utc};
 use jcode_usage_types::{
@@ -2184,45 +2186,6 @@ impl UsageSource {
     }
 }
 
-/// Provider-reported token usage for one completed provider response.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ProviderUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_input_tokens: Option<u64>,
-    pub cache_creation_input_tokens: Option<u64>,
-}
-
-impl ProviderUsage {
-    /// Convert provider-native counters to non-overlapping spend buckets.
-    /// OpenAI-compatible and Gemini inputs contain their cache subsets, while
-    /// Anthropic and Bedrock report uncached input separately. Key on transport,
-    /// not model name: OpenRouter can serve Anthropic with inclusive counters.
-    fn normalized(self, provider: &str) -> Self {
-        if matches!(
-            provider.trim().to_ascii_lowercase().as_str(),
-            "openai" | "openrouter" | "gemini" | "antigravity" | "copilot"
-        ) {
-            Self {
-                input_tokens: self
-                    .input_tokens
-                    .saturating_sub(self.cache_read_input_tokens.unwrap_or(0))
-                    .saturating_sub(self.cache_creation_input_tokens.unwrap_or(0)),
-                ..self
-            }
-        } else {
-            self
-        }
-    }
-
-    fn is_zero(&self) -> bool {
-        self.input_tokens == 0
-            && self.output_tokens == 0
-            && self.cache_read_input_tokens.unwrap_or(0) == 0
-            && self.cache_creation_input_tokens.unwrap_or(0) == 0
-    }
-}
-
 /// Emit a `usage_report` for one provider response, attributed to the calling
 /// session and supplied model label. This legacy API does not claim the label
 /// was resolved by the provider. Use the attribution API for observed IDs.
@@ -2254,6 +2217,28 @@ pub fn record_provider_usage_with_model_attribution(
     source: UsageSource,
     usage: ProviderUsage,
 ) {
+    record_response_usage(
+        session_id,
+        provider,
+        requested_model,
+        resolved_model,
+        source,
+        usage,
+        None,
+    );
+}
+
+/// The request identity stays `worker` on reverse inference. Only the native
+/// layout travels with its counters, not the endpoint or billing credential.
+pub fn record_response_usage(
+    session_id: Option<&str>,
+    provider: &str,
+    requested_model: &str,
+    resolved_model: Option<&str>,
+    source: UsageSource,
+    usage: ProviderUsage,
+    includes_cache: Option<bool>,
+) {
     if !is_enabled() || usage.is_zero() {
         return;
     }
@@ -2270,7 +2255,7 @@ pub fn record_provider_usage_with_model_attribution(
                 .and_then(|guard| guard.as_ref().map(|state| state.session_id.clone()))
         })
         .unwrap_or_default();
-    let usage = usage.normalized(provider);
+    let usage = usage.normalized(provider, includes_cache);
     let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
     let cache_creation = usage.cache_creation_input_tokens.unwrap_or(0);
     let requested_model = sanitize_telemetry_label(requested_model);
@@ -2301,11 +2286,7 @@ pub fn record_provider_usage_with_model_attribution(
         output_tokens: usage.output_tokens,
         cache_read_input_tokens: cache_read,
         cache_creation_input_tokens: cache_creation,
-        total_tokens: usage
-            .input_tokens
-            .saturating_add(usage.output_tokens)
-            .saturating_add(cache_read)
-            .saturating_add(cache_creation),
+        total_tokens: usage.total_tokens(),
         responses: 1,
         schema_version,
         build_channel,
@@ -2327,22 +2308,40 @@ pub fn record_simple_completion_usage(
     source: UsageSource,
     usage: jcode_provider_core::SimpleCompletionUsage,
 ) {
-    if usage.is_empty() {
-        return;
+    record_simple_completion_attempts(session_id, provider, model, source, &usage);
+}
+
+// Each response needs its own attribution and cache normalization. A rollback
+// only discards the draft, not measured usage, even if the retry reports none.
+fn record_simple_completion_attempts(
+    session_id: Option<&str>,
+    provider: &str,
+    model: &str,
+    source: UsageSource,
+    usage: &jcode_provider_core::SimpleCompletionUsage,
+) {
+    for attempt in usage.measured_attempts() {
+        let provider = attempt.request_provider.as_deref().unwrap_or(provider);
+        let counts = ProviderUsage::from(attempt.counters());
+        // The inline TUI owns its agent stream. Sidecar and compaction
+        // reports are independent and must not become foreground turns.
+        if source == UsageSource::Agent {
+            counts.record_session(provider, attempt.input_includes_cache);
+        }
+        // The gateway agent already emitted each real provider response.
+        if provider == "serverless" {
+            continue;
+        }
+        record_response_usage(
+            session_id,
+            provider,
+            attempt.requested_model.as_deref().unwrap_or(model),
+            attempt.resolved_model.as_deref(),
+            source,
+            counts,
+            attempt.input_includes_cache,
+        );
     }
-    record_provider_usage_with_model_attribution(
-        session_id,
-        provider,
-        usage.requested_model.as_deref().unwrap_or(model),
-        usage.resolved_model.as_deref(),
-        source,
-        ProviderUsage {
-            input_tokens: usage.input_tokens.unwrap_or(0),
-            output_tokens: usage.output_tokens.unwrap_or(0),
-            cache_read_input_tokens: usage.cache_read_input_tokens,
-            cache_creation_input_tokens: usage.cache_creation_input_tokens,
-        },
-    );
 }
 
 /// Record only usage actually observed before a simple completion failed.
@@ -2353,52 +2352,14 @@ pub fn record_simple_completion_failure_usage(
     error: &anyhow::Error,
 ) {
     if let Some(failure) = error.downcast_ref::<jcode_provider_core::SimpleCompletionError>() {
-        record_simple_completion_usage(
+        record_simple_completion_attempts(
             session_id,
             &failure.provider,
             &failure.model,
             source,
-            failure.usage.clone(),
+            &failure.usage,
         );
     }
-}
-
-pub fn record_token_usage(
-    input_tokens: u64,
-    output_tokens: u64,
-    cache_read_input_tokens: Option<u64>,
-    cache_creation_input_tokens: Option<u64>,
-) {
-    if let Ok(mut guard) = SESSION_STATE.lock()
-        && let Some(ref mut state) = *guard
-    {
-        let cache_read = cache_read_input_tokens.unwrap_or(0);
-        let cache_creation = cache_creation_input_tokens.unwrap_or(0);
-        let total = input_tokens
-            .saturating_add(output_tokens)
-            .saturating_add(cache_read)
-            .saturating_add(cache_creation);
-
-        state.input_tokens = state.input_tokens.saturating_add(input_tokens);
-        state.output_tokens = state.output_tokens.saturating_add(output_tokens);
-        state.cache_read_input_tokens = state.cache_read_input_tokens.saturating_add(cache_read);
-        state.cache_creation_input_tokens = state
-            .cache_creation_input_tokens
-            .saturating_add(cache_creation);
-        state.total_tokens = state.total_tokens.saturating_add(total);
-
-        if let Some(turn) = state.current_turn.as_mut() {
-            turn.input_tokens = turn.input_tokens.saturating_add(input_tokens);
-            turn.output_tokens = turn.output_tokens.saturating_add(output_tokens);
-            turn.cache_read_input_tokens = turn.cache_read_input_tokens.saturating_add(cache_read);
-            turn.cache_creation_input_tokens = turn
-                .cache_creation_input_tokens
-                .saturating_add(cache_creation);
-            turn.total_tokens = turn.total_tokens.saturating_add(total);
-            update_turn_activity_timestamp(turn, Instant::now());
-        }
-    }
-    maybe_emit_session_start();
 }
 
 pub fn record_error(category: ErrorCategory) {

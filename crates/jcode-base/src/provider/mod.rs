@@ -19,7 +19,7 @@ pub mod external;
 mod failover;
 mod fingerprint;
 pub mod gemini;
-mod image_clamp;
+pub(crate) mod image_clamp;
 // Test-only facade re-export: `provider/tests.rs` drives the modality
 // recovery paths through `super::image_capability`, the same facade the
 // production failover path uses.
@@ -73,7 +73,7 @@ pub use jcode_provider_core::{
     JCODE_USER_AGENT, ModelCapabilities, ModelCatalogRefreshSummary, ModelRoute,
     ModelRouteApiMethod, NativeCompactionResult, NativeToolResult, NativeToolResultSender,
     PremiumMode, Provider, RouteBillingKind, RouteCheapnessEstimate, RouteCostConfidence,
-    RouteCostSource, RouteSelection, RuntimeKey, dedupe_model_routes,
+    RouteCostSource, RouteSelection, RuntimeKey, SimpleCompletionUsage, dedupe_model_routes,
     explicit_model_provider_prefix, fresh_transport_client, grok_build_model_spec,
     inferred_reasoning_efforts, model_name_for_provider, normalize_copilot_model_name,
     oauth_account_label, provider_from_model_key, reasoning::default_reasoning_effort,
@@ -138,7 +138,7 @@ fn promote_bedrock_placeholder_default(bedrock: &bedrock::BedrockProvider) {
 /// Build a Bedrock provider whose default is already the newest flagship in its
 /// cached catalog, instead of the stale placeholder.
 pub(crate) fn new_bedrock_provider() -> bedrock::BedrockProvider {
-    let provider = bedrock::BedrockProvider::new();
+    let provider = bedrock::metered_provider();
     promote_bedrock_placeholder_default(&provider);
     provider
 }
@@ -1942,6 +1942,15 @@ impl Provider for MultiProvider {
         }
     }
 
+    fn ensure_inference_ready(&self) -> Result<()> {
+        // A deferred-auth slot still displays a default model. Reconcile the
+        // selected runtime just as dispatch does, without choosing a fallback.
+        if !self.provider_is_configured(self.active_provider()) {
+            return Err(Self::missing_provider_error());
+        }
+        Ok(())
+    }
+
     async fn complete(
         &self,
         messages: &[Message],
@@ -2485,6 +2494,33 @@ impl Provider for MultiProvider {
         // so this orchestrator and every single-runtime provider agree on the
         // spec string. set_model then dispatches it to the right sub-provider.
         self.set_model(&selection.routed_model_spec())
+    }
+
+    fn set_onboarding_route(&self, selection: &RouteSelection) -> Result<()> {
+        if selection.runtime_key != RuntimeKey::Copilot {
+            return self.set_route_selection(selection);
+        }
+        self.reconcile_auth_if_provider_missing(ActiveProvider::Copilot);
+        self.copilot_provider()
+            .context("GitHub Copilot is not available. Run `/login copilot`.")?
+            .set_onboarding_route(selection)?;
+        self.set_active_provider(ActiveProvider::Copilot);
+        Ok(())
+    }
+
+    fn automatic_model_fallback(&self) -> bool {
+        self.active_provider() == ActiveProvider::Copilot
+            && self
+                .copilot_provider()
+                .is_some_and(|p| p.automatic_model_fallback())
+    }
+
+    fn set_automatic_model_fallback_for(&self, model: &str, method: Option<&str>) {
+        if self.active_provider() == ActiveProvider::Copilot
+            && let Some(p) = self.copilot_provider()
+        {
+            p.set_automatic_model_fallback_for(model, method);
+        }
     }
 
     fn available_models(&self) -> Vec<&'static str> {
@@ -3172,12 +3208,7 @@ impl Provider for MultiProvider {
         mark("openai", &mut laps);
         // Copilot must be forked, not shared: `set_reasoning_effort` (memory
         // sidecar pin) writes a live knob a shared Arc would leak to the main agent.
-        let copilot_api = self
-            .copilot_api
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-            .map(fork_shared_model_runtime);
+        let copilot_api = self.copilot_provider().map(|p| p.fork());
         let antigravity_provider = self
             .antigravity
             .read()
@@ -3262,7 +3293,9 @@ impl Provider for MultiProvider {
                 ));
             }
             provider.set_active_provider_external("cursor-acp");
-        } else {
+        } else if active != ActiveProvider::Copilot {
+            // Copilot's fork already copied its pin or automatic selection. Replaying
+            // its current model would turn a temporary offline default into a pin.
             let switch_request = self.fork_model_switch_request(active, &current_model);
             let _ = provider.set_model(&switch_request);
         }
@@ -3297,7 +3330,7 @@ impl Provider for MultiProvider {
 
         // An explicit CLI initial provider/model remains the starting selection
         // for new sessions, while each session can switch freely afterward.
-        if self.initial_provider.is_some() {
+        if self.initial_provider.is_some() && !self.automatic_model_fallback() {
             let active = self.active_provider();
             let current_model = self.model();
             let switch_request = self.fork_model_switch_request(active, &current_model);

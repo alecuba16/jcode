@@ -151,7 +151,27 @@ pub(super) enum Fallback {
     Native {
         sources: Vec<BudgetSource>,
         clock: Option<(usize, Value)>,
+        local_clock_calls: Vec<usize>,
     },
+}
+
+const LOCAL_CLOCK_HISTORY: &str = "jcode_local_clock";
+
+// The hosted clock reserves `clock` even in replayed function_call names.
+// A switch from Codex or client-budget Max can bring those calls across,
+// including before a compaction. Only change the outgoing history, never
+// the callable tool set, call IDs, outputs, or native clock_call items.
+fn alias_local_clock_calls(request: &mut Value) -> Vec<usize> {
+    let mut changed = Vec::new();
+    if let Some(input) = request["input"].as_array_mut() {
+        for (index, item) in input.iter_mut().enumerate() {
+            if item["type"] == "function_call" && item["name"] == "clock" {
+                item["name"] = LOCAL_CLOCK_HISTORY.into();
+                changed.push(index);
+            }
+        }
+    }
+    changed
 }
 
 pub(super) fn finish_request(
@@ -160,7 +180,10 @@ pub(super) fn finish_request(
     api_tools: &[Value],
     requested: Option<&str>,
 ) -> (Value, Option<Fallback>) {
-    if !supported(request["model"].as_str().unwrap_or_default(), requested) {
+    if !request["model"]
+        .as_str()
+        .is_some_and(|model| supported(model, requested))
+    {
         return (request, None);
     }
     // Codex and compacted API switches already use a client budget. The
@@ -175,6 +198,7 @@ pub(super) fn finish_request(
         }
         _ if enabled(&request) => Some(Fallback::Native {
             sources: budget_sources(messages).collect(),
+            local_clock_calls: alias_local_clock_calls(&mut request),
             clock: api_tools.iter().enumerate().find_map(|(index, tool)| {
                 (tool["type"] == "function" && tool["name"] == "clock")
                     .then(|| (index, tool.clone()))
@@ -261,8 +285,8 @@ impl Fallback {
         const SWITCH: &str =
             "Use a configuration_update to switch to persistent reasoning after the first request.";
         let body = body.trim();
-        let parsed = serde_json::from_str::<Value>(body).ok();
-        let message = if let Some(error) = &parsed {
+        let parsed = serde_json::from_str::<Value>(body);
+        let message = if let Ok(error) = &parsed {
             let mut fields = error.as_object()?;
             if fields.len() == 1
                 && let Some(error) = fields.get("error")
@@ -274,6 +298,15 @@ impl Fallback {
                 match key.as_str() {
                     "message" | "detail" if message.is_none() => message = Some(value.as_str()?),
                     "type" | "code" if value.is_null() || value == "invalid_request_error" => {}
+                    // The API reports this particular switch as invalid_value.
+                    // Never treat a generic parameter error as a retry signal.
+                    "code"
+                        if value == "invalid_value"
+                            && fields.get("type").and_then(Value::as_str)
+                                == Some("invalid_request_error")
+                            && fields.get("param").and_then(Value::as_str)
+                                == Some("reasoning.experimental.persistent")
+                            && fields.get("message").and_then(Value::as_str) == Some(SWITCH) => {}
                     "param" if value.is_null() || value.is_string() => {}
                     _ => return None,
                 }
@@ -296,7 +329,12 @@ impl Fallback {
     /// so never guess a new activation point on a rejected replay.
     pub(super) fn apply(self, request: &mut Value) {
         request["reasoning"] = openai_stream_runtime::reasoning_payload("max");
-        let Self::Native { sources, clock } = self else {
+        let Self::Native {
+            sources,
+            clock,
+            local_clock_calls,
+        } = self
+        else {
             // Codex already has the local tools and exact client budgets.
             return;
         };
@@ -307,6 +345,16 @@ impl Fallback {
             }
         }
         if let Some(input) = request["input"].as_array_mut() {
+            // Restore before inserting budgets or stripping timing items. A
+            // different tool may already have used the historical alias.
+            for index in local_clock_calls {
+                if let Some(item) = input.get_mut(index)
+                    && item["type"] == "function_call"
+                    && item["name"] == LOCAL_CLOCK_HISTORY
+                {
+                    item["name"] = "clock".into();
+                }
+            }
             // Keep a recorded activation's absolute deadline in place. When
             // coming from OAuth there need not be any native timing items.
             let mut recorded = false;
@@ -316,7 +364,8 @@ impl Fallback {
                 .take_while(|i| i["type"] != "compaction")
             {
                 if item["type"] == "reasoning_deadline"
-                    && let Some(deadline) = item["deadline"].as_str().and_then(|s| s.parse().ok())
+                    && let Some(timestamp) = item["deadline"].as_str()
+                    && let Ok(deadline) = timestamp.parse()
                 {
                     *item = budget_until(Some(deadline));
                     recorded = true;

@@ -1,9 +1,10 @@
 #![cfg_attr(not(test), deny(unsafe_code))]
 pub mod cache;
+pub use cache::{CacheControl, CacheWriteTtls};
 pub mod content_capacity;
 pub mod provider_native;
 mod shared_content;
-pub use shared_content::SharedContent;
+pub use shared_content::{SharedContent, WeakSharedContent};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
@@ -119,26 +120,8 @@ pub struct Message {
     pub tool_duration_ms: Option<u64>,
 }
 
-/// Cache control metadata for prompt caching
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CacheControl {
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ttl: Option<String>,
-}
-
-impl CacheControl {
-    pub fn ephemeral(ttl: Option<String>) -> Self {
-        Self {
-            kind: "ephemeral".to_string(),
-            ttl,
-        }
-    }
-}
-
 /// Content block within a message
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
     Text {
@@ -913,6 +896,16 @@ pub enum StreamEvent {
     /// duplicating. Only uncommitted drafts may roll back. Generated files,
     /// native actions and tool receipts cannot be discarded or replayed.
     RetryRollback { attempt: u32, max: u32 },
+    /// Messages emits this immediately before its final TokenUsage, when known.
+    CacheWriteTtls(CacheWriteTtls),
+    /// Local API-key estimate in billionths of USD. None means explicitly
+    /// unpriced. Never trust or relay a worker's claim about a local charge.
+    #[serde(skip)]
+    MeteredCost(Option<u64>),
+    /// The bound transport's convention for the next usage snapshot. A relay
+    /// keeps its own identity. Only the reverse RPC frame carries the bit.
+    #[serde(skip)]
+    InputIncludesCache(bool),
     /// Token usage update
     TokenUsage {
         input_tokens: Option<u64>,
