@@ -141,10 +141,25 @@ fn model_suggestions_align_provider_and_method_columns() {
             .collect();
         let column =
             |row: usize, label: &str| display_width(&texts[row][..texts[row].find(label).unwrap()]);
-        assert_eq!(column(0, "openai"), column(1, "Anthropic"));
+        // "Anthropic" exceeds the provider column budget, so the row keeps the
+        // shared column start with an ellipsized prefix instead of wrapping.
+        assert!(
+            texts[1].contains("Anthro…"),
+            "long provider truncates, got {:?}",
+            texts[1]
+        );
+        assert_eq!(column(0, "openai"), column(1, "Anthro…"));
         assert_eq!(column(0, "oauth"), column(1, "api key"));
         assert!(texts[0].contains("default current"));
         assert!(texts[1].contains("Sep 2026"));
+        // Every row is exactly one visual row bounded by the terminal width.
+        for text in &texts {
+            assert!(
+                display_width(text) <= 120,
+                "row must fit max_width, got {:?}",
+                text
+            );
+        }
     }
 }
 
@@ -171,6 +186,19 @@ fn model_suggestions_measure_only_visible_filtered_rows() {
         baseline[0].spans
     );
     assert!(model_suggestion_lines(&picker, 0, 120, Default::default()).is_empty());
+    // Zero model rows still reserves the hint when any row fits nowhere else.
+    let hint_only = model_suggestion_lines(&picker, 1, 120, Default::default());
+    assert_eq!(
+        hint_only.len(),
+        1,
+        "terminal too short must still show the hint"
+    );
+    let hint_text: String = hint_only[0]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(hint_text.contains("Ctrl+T target"));
 }
 
 fn sample_account_picker(mixed_providers: bool) -> crate::tui::InlineInteractiveState {
