@@ -121,6 +121,12 @@ impl Harness {
             .await
     }
 
+    async fn set_model_options(&self, session: &DaemonSession) {
+        let mut state = session.ui_state.lock().await;
+        state.model = Some("claude-sonnet-4-5".into());
+        state.available_models = vec!["claude-sonnet-4-5".into(), "picked".into()];
+    }
+
     async fn next_output(&mut self) -> Value {
         let mut line = String::new();
         self.output.read_line(&mut line).await.unwrap();
@@ -310,7 +316,8 @@ async fn reattached_session_keeps_server_account_failover() {
 #[tokio::test]
 async fn set_config_option_reattaches_instead_of_exiting() {
     let mut harness = Harness::new();
-    let (_session, first) = harness.session().await;
+    let (session, first) = harness.session().await;
+    harness.set_model_options(&session).await;
     drop(first);
 
     let daemon = async {
@@ -349,6 +356,7 @@ async fn set_config_option_reattaches_instead_of_exiting() {
 async fn failed_reattach_is_reported_not_fatal() {
     let mut harness = Harness::new();
     let (session, first) = harness.session().await;
+    harness.set_model_options(&session).await;
     drop(first);
     // The daemon never comes back.
     std::fs::remove_file(harness.runtime.socket_override.as_ref().unwrap()).unwrap();
@@ -356,7 +364,7 @@ async fn failed_reattach_is_reported_not_fatal() {
     let message = JsonRpcMessage {
         id: Some(json!(4)),
         method: Some("session/set_config_option".into()),
-        params: json!({"sessionId": SESSION, "configId": CONFIG_ID_EFFORT, "value": "high"}),
+        params: json!({"sessionId": SESSION, "configId": CONFIG_ID_MODEL, "value": "picked"}),
     };
     timed(harness.runtime.handle_set_config_option(message))
         .await
