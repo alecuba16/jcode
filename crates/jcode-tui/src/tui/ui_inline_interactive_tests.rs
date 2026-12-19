@@ -170,21 +170,28 @@ fn model_suggestions_measure_only_visible_filtered_rows() {
     hidden.name = "x".repeat(200);
     hidden.options[0].provider = "y".repeat(200);
     picker.entries.push(hidden);
-    let baseline = model_suggestion_lines(&picker, 1, 120, Default::default());
+    // available_rows must cover one model row plus the always-reserved hint
+    // row; the renderer shrinks visible rows before it ever drops the hint.
+    let baseline = model_suggestion_lines(&picker, 2, 120, Default::default());
+    assert_eq!(baseline.len(), 2, "one row plus the reserved hint row");
     picker.filtered.push(1);
-    let lines = model_suggestion_lines(&picker, 1, 120, Default::default());
-    // The only difference is the remaining-results indicator.
+    let lines = model_suggestion_lines(&picker, 2, 120, Default::default());
+    // The hidden 200-char entry must not inflate the visible row's columns:
+    // the only difference is the remaining-results indicator span.
     assert_eq!(
         lines[0].spans[..lines[0].spans.len() - 1],
         baseline[0].spans
     );
+    // The reserved hint row stays identical whether rows are hidden or not.
+    assert_eq!(lines[1].spans, baseline[1].spans);
     picker.filtered = vec![1, 0];
     picker.selected = 1;
-    let scrolled = model_suggestion_lines(&picker, 1, 120, Default::default());
+    let scrolled = model_suggestion_lines(&picker, 2, 120, Default::default());
     assert_eq!(
         scrolled[0].spans[..scrolled[0].spans.len() - 1],
         baseline[0].spans
     );
+    assert_eq!(scrolled[1].spans, baseline[1].spans);
     assert!(model_suggestion_lines(&picker, 0, 120, Default::default()).is_empty());
     // Zero model rows still reserves the hint when any row fits nowhere else.
     let hint_only = model_suggestion_lines(&picker, 1, 120, Default::default());
