@@ -798,6 +798,7 @@ mod macos {
         // SAFETY: NSTimer scheduling and run-loop registration are unsafe objc2
         // calls; the block is 'static and the timer is intentionally leaked
         // into the run loop for the process lifetime.
+        #[allow(clippy::multiple_unsafe_ops_per_block)]
         unsafe {
             let timer = NSTimer::timerWithTimeInterval_repeats_block(interval, true, &block);
             let run_loop = NSRunLoop::currentRunLoop();

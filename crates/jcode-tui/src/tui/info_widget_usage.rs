@@ -194,15 +194,6 @@ fn token_output_share(info: &UsageInfo) -> String {
     }
 }
 
-fn cost_rate(info: &UsageInfo) -> String {
-    let total = info.input_tokens as f64 + info.output_tokens as f64;
-    if total > 0.0 && info.total_cost.is_finite() {
-        format!("${:.4}/1K avg", f64::from(info.total_cost) / total * 1000.0)
-    } else {
-        "avg n/a".into()
-    }
-}
-
 fn usage_limit_reached_line() -> Line<'static> {
     Line::from(Span::styled(
         "Usage limit reached",
@@ -593,9 +584,7 @@ mod tests {
             total_cost: 0.04,
             ..Default::default()
         };
-        assert_eq!(cost_rate(&info), "$0.0100/1K avg");
         assert_eq!(token_output_share(&info), "25% output");
-        assert_eq!(cost_rate(&UsageInfo::default()), "avg n/a");
         for (available, limit_reached) in [(false, false), (true, true)] {
             let data = InfoWidgetData {
                 usage_info: Some(UsageInfo {

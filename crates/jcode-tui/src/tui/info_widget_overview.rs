@@ -1,7 +1,6 @@
 use super::info_widget::model::overview_models_height;
 use super::info_widget::{
-    AuthMethod, InfoWidgetData, TodosSummary, UsageProvider, compact_usage_rows,
-    is_traceworthy_memory_event, short_tier_label,
+    AuthMethod, InfoWidgetData, TodosSummary, UsageProvider, compact_usage_rows, short_tier_label,
 };
 #[cfg(test)]
 use ratatui::layout::Rect;

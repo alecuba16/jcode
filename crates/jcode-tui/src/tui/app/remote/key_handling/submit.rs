@@ -1139,8 +1139,26 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
             return Ok(());
         }
 
-        if loops::handle_loop_management_commands(app, remote, trimmed).await? {
+        if loops::handle_plan_command(app, remote, trimmed).await? {
             return Ok(());
+        }
+
+        match super::loop_commands::handle_loop_command(app, remote, trimmed).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => {
+                let command = prepared
+                    .expanded
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("command");
+                app.push_display_message(DisplayMessage::error(format!(
+                    "Failed to send {command}: {error}"
+                )));
+                super::input_dispatch::restore_prepared_remote_input(app, prepared);
+                app.set_status_notice("Command not sent. Draft restored.");
+                return Ok(());
+            }
         }
 
         if trimmed.starts_with('/') {

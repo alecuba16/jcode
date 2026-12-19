@@ -1186,8 +1186,6 @@ pub struct App {
     // Interactive "switch to next best model/method and resend" offer surfaced
     // after a provider turn error; accepted with a keypress.
     pending_fallback_offer: Option<PendingFallbackOffer>,
-    // A local resume is tied to the failed session, never to a resend payload.
-    local_resume_offer: Option<String>,
     // Blocking decision request from the agent's ask_user tool, rendered as an
     // inline chooser above the input until the user answers.
     pub(crate) pending_decision: Option<PendingDecision>,
