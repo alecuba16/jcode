@@ -3,8 +3,6 @@ mod model_commands;
 pub(super) use model_commands::*;
 #[path = "model_context_fallback_recovery.rs"]
 mod fallback_recovery;
-#[path = "model_context/usage.rs"]
-mod usage;
 
 use super::*;
 

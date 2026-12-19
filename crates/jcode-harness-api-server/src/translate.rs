@@ -90,8 +90,6 @@ const MAX_WALK_FILES: usize = 20_000;
 const MAX_WALK_ENTRIES: usize = 50_000;
 const MAX_SEARCH_BYTES: u64 = 64 * 1024 * 1024;
 
-use serde_json::{Value, json};
-
 /// Where a translated client request should go.
 #[derive(Debug)]
 // Short-lived per-request value; boxing ServerFrame would touch every reply site.

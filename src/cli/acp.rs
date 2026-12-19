@@ -1269,6 +1269,7 @@ impl AcpRuntime {
             allow_session_takeover: false,
             terminal_env: crate::terminal_launch::snapshot_client_terminal_env(),
             client_name: None,
+            require_live: false,
         })?;
         json.push('\n');
         {

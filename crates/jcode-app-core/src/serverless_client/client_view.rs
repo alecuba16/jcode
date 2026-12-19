@@ -42,7 +42,7 @@ pub fn publish(session: &str, tenant: &str, initial: Report) -> Result<watch::Se
                 break;
             }
             let report = rx.borrow_and_update().clone();
-            let Ok(grant) = lifecycle.grant(&provider).await else {
+            let Ok(grant) = lifecycle.grant_for(&provider).await else {
                 break;
             };
             if !enabled() {

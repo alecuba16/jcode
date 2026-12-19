@@ -1703,7 +1703,7 @@ mod reconnect {
 
         let daemon = async {
             let mut conn = FakeConn::accept_reattach(&harness.listener).await;
-            let Request::SetModel { id, model } = conn.read().await else {
+            let Request::SetModel { id, model, .. } = conn.read().await else {
                 panic!("expected the retried model change");
             };
             conn.write(json!({
@@ -1716,6 +1716,8 @@ mod reconnect {
             id: Some(json!(3)),
             method: Some("session/set_config_option".into()),
             params: json!({"sessionId": SESSION, "configId": CONFIG_ID_MODEL, "value": "picked"}),
+            result: None,
+            error: None,
         };
         let (result, _conn) = timed(async {
             tokio::join!(harness.runtime.handle_set_config_option(message), daemon)
@@ -1748,6 +1750,8 @@ mod reconnect {
             id: Some(json!(4)),
             method: Some("session/set_config_option".into()),
             params: json!({"sessionId": SESSION, "configId": CONFIG_ID_EFFORT, "value": "high"}),
+            result: None,
+            error: None,
         };
         timed(harness.runtime.handle_set_config_option(message))
             .await
@@ -1783,6 +1787,8 @@ mod reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();

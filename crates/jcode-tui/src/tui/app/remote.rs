@@ -1690,7 +1690,6 @@ async fn parse_and_inject_key(
     Ok(format!("injected {:?} with {:?}", key_code, modifiers))
 }
 
-
 #[cfg(test)]
 #[path = "remote_stall_guard_tests.rs"]
 mod stall_guard_tests;

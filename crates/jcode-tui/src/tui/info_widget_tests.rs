@@ -2763,10 +2763,7 @@ fn cost_based_usage_row_carries_session_tokens_and_tok_s_without_a_spend_row() {
     let narrow = render_usage_compact(&info, 30, false, Some(42.0));
     assert_eq!(narrow.len(), 1);
     let narrow_text = lines_text_concat(&narrow);
-    assert!(
-        narrow_text.contains("12.0K in + 3.4K out"),
-        "{narrow_text}"
-    );
+    assert!(narrow_text.contains("12.0K in + 3.4K out"), "{narrow_text}");
     assert!(!narrow_text.contains("tok/s"), "{narrow_text}");
 
     // And the Overview height/render agree: the spend row reserves nothing

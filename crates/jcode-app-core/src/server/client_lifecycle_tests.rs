@@ -422,7 +422,6 @@ fn server_reload_starting_is_true_only_for_recent_starting_marker() {
 #[path = "client_lifecycle_tests/reload_starting.rs"]
 mod reload_starting;
 
-
 #[test]
 fn accepted_reload_recovery_continuation_marks_intent_delivered() -> anyhow::Result<()> {
     let _lock = crate::storage::lock_test_env();
