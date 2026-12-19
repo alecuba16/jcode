@@ -1,5 +1,13 @@
 //! Login-provider -> runtime provider id mapping used to route auth-refresh
 //! events after a login completes.
+//!
+//! `LoginCompleted.provider` is the login descriptor's display label (e.g.
+//! "Anthropic API"), id, or alias - not the canonical server provider id. This
+//! used to only map Azure and OpenAI-compatible logins, so direct logins
+//! (Claude OAuth/API key, OpenAI, OpenRouter, Bedrock, ...) sent no hint. With
+//! no hint the server fell back to the session's currently active provider,
+//! mislabeling the catalog-refresh message ("OpenAI credentials are active"
+//! after an Anthropic API-key login) and skipping the post-login model switch.
 
 pub(super) fn auth_provider_hint_for_login_provider(provider: &str) -> Option<&'static str> {
     let provider = provider.trim();

@@ -522,14 +522,16 @@ pub(super) fn model_suggestion_lines(
     if visible == 0 {
         // Terminal too short for any model row: still show the target hint.
         let mut lines = Vec::new();
-        if notice_rows > 0 {
+        if notice_rows > 0
+            && let Some(notice) = notice.as_ref()
+        {
             lines.push(Line::from(Span::styled(
-                truncate_display(&notice.unwrap().0, max_width),
+                truncate_display(&notice.0, max_width),
                 dim,
             )));
         }
         lines.push(Line::from(Span::styled(
-            truncate_display(hint.unwrap_or_default().trim(), max_width),
+            truncate_display(hint.as_deref().unwrap_or("").trim(), max_width),
             dim,
         )));
         return lines;
@@ -670,15 +672,19 @@ pub(super) fn model_suggestion_lines(
         }
         lines.push(Line::from(spans));
     }
-    if notice_rows > 0 {
+    if notice_rows > 0
+        && let Some(notice) = notice.as_ref()
+    {
         lines.push(Line::from(Span::styled(
-            truncate_display(&notice.unwrap().0, max_width),
+            truncate_display(&notice.0, max_width),
             dim,
         )));
     }
-    if hint_rows > 0 {
-        // The Ctrl+T target label leads the hint line so it stays fully
-        // visible after the width truncation; navigation text trails it.
+    if hint_rows > 0
+        && let Some(hint) = hint.as_deref()
+    {
+        // The filter and navigation text lead the hint line, so a narrow
+        // terminal truncates the key hints instead of the typed filter.
         let filter = if !picker.preview && !picker.filter.is_empty() {
             format!(" · Filter: {} · ", picker.filter)
         } else {
@@ -689,12 +695,7 @@ pub(super) fn model_suggestion_lines(
         } else {
             "↑↓ choose · Enter select · Esc cancel"
         };
-        let line = format!(
-            "{}{}{}",
-            filter,
-            navigation,
-            hint.unwrap_or_default().trim()
-        );
+        let line = format!("{}{}{}", filter, navigation, hint.trim());
         lines.push(Line::from(Span::styled(
             truncate_display(&line, max_width),
             dim,

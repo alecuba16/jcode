@@ -5,6 +5,7 @@ impl App {
     /// override is configured. The effective budget is resolved at call time
     /// by `effective_auto_retry_max_attempts`; this is the fallback baseline
     /// (and the cap used by the automatic-failover target limiter).
+    #[cfg(test)]
     pub(crate) const AUTO_RETRY_MAX_ATTEMPTS: u8 = 3;
 
     /// Resolve the config key of the provider profile whose auto-retry

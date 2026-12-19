@@ -71,8 +71,9 @@ impl App {
         // next turn cannot run, so refuse it here the same way the Current path
         // refuses unavailable routes. Like Current, name the credential fix
         // instead of only echoing the raw provider detail.
-        if !route.is_some_and(|route| route.available) {
-            let route = route.expect("checked above");
+        if let Some(route) = route
+            && !route.available
+        {
             let detail = route.detail.trim();
             let detail = if detail.is_empty() {
                 "not available"
@@ -86,6 +87,8 @@ impl App {
                 ));
             }
             return Some(format!("{} - {}", entry.name, detail));
+        } else if route.is_none() {
+            return Some(format!("{} - not available", entry.name));
         }
         // Memory extraction only works on OpenAI/Claude routes, the same
         // predicate `open_agent_model_picker` retains rows with. Refuse the row

@@ -10,7 +10,9 @@ use walk::{collect_files_recursive, collect_recent_files_recursive};
 
 use crate::message::Role;
 use crate::registry::{self, ServerInfo};
-use crate::session::{self, CrashedSessionsInfo, Session, SessionStatus, StoredDisplayRole};
+#[cfg(test)]
+use crate::session::Session;
+use crate::session::{self, CrashedSessionsInfo, SessionStatus, StoredDisplayRole};
 use crate::storage;
 use anyhow::Result;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};

@@ -45,9 +45,9 @@ pub(super) mod ssh_sessions;
 mod swarm_plan_core;
 mod swarm_status_core;
 mod terminal_events;
-pub(super) use terminal_events::{
-    apply_terminal_event, dispatch_compacted_history_load, handle_terminal_event,
-};
+#[cfg(test)]
+pub(super) use terminal_events::apply_terminal_event;
+pub(super) use terminal_events::{dispatch_compacted_history_load, handle_terminal_event};
 pub(super) mod turn_identity;
 mod workspace;
 
@@ -808,10 +808,6 @@ pub(super) async fn handle_bus_event(
         _ => false,
     }
 }
-
-#[path = "remote/auth_events.rs"]
-mod auth_events;
-use auth_events::{auth_changed_event_for_login_provider, auth_provider_hint_for_login_provider};
 
 pub(super) async fn check_debug_command(
     app: &mut App,
