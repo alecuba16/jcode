@@ -1507,6 +1507,16 @@ pub struct ProviderConfig {
     /// A profile value wins when set; an omitted profile value inherits this.
     #[serde(default)]
     pub random_headers_rotation_requests: u64,
+    /// Whether the destructive-command risk gate is enabled.
+    /// When enabled (default), the bash tool refuses catastrophic commands
+    /// and requires justification for risky ones. When disabled, all commands
+    /// run without the gate. Overridable via `JCODE_RISK_GATE_ENABLED`.
+    #[serde(default = "default_risk_gate_enabled")]
+    pub risk_gate_enabled: bool,
+}
+
+fn default_risk_gate_enabled() -> bool {
+    true
 }
 
 impl Default for ProviderConfig {
@@ -1544,6 +1554,7 @@ impl Default for ProviderConfig {
             random_headers: std::collections::BTreeMap::new(),
             random_header_files: std::collections::BTreeMap::new(),
             random_headers_rotation_requests: 0,
+            risk_gate_enabled: true,
         }
     }
 }
