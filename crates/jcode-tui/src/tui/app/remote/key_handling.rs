@@ -1,6 +1,7 @@
 mod loop_commands;
 #[path = "key_handling/rewind.rs"]
 mod rewind;
+mod session_commands;
 mod submit;
 mod update;
 use rewind::*;
