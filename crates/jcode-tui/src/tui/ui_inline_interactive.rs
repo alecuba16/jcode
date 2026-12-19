@@ -248,16 +248,16 @@ fn model_picker_top_hint(
         Some(
             match target {
                 crate::tui::ModelPickerTarget::Current => {
-                    " keys: Ctrl+T CURRENT · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model · Shift+Tab next favorite"
+                    " Ctrl+T target: CURRENT · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model · Shift+Tab next favorite"
                 }
                 crate::tui::ModelPickerTarget::Default => {
-                    " keys: Ctrl+T DEFAULT · Enter saves default · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model"
+                    " Ctrl+T target: DEFAULT · Enter saves default · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model"
                 }
                 crate::tui::ModelPickerTarget::Swarm => {
-                    " keys: Ctrl+T SWARM · Enter sets swarm model · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model"
+                    " Ctrl+T target: SWARM · Enter sets swarm model · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model"
                 }
                 crate::tui::ModelPickerTarget::Memory => {
-                    " keys: Ctrl+T MEMORY · Enter sets memory model · Ctrl+O set default · Alt+M mark memory model"
+                    " Ctrl+T target: MEMORY · Enter sets memory model · Ctrl+O set default · Alt+M mark memory model"
                 }
             }
             .to_string(),
@@ -691,9 +691,9 @@ pub(super) fn model_suggestion_lines(
         };
         let line = format!(
             "{}{}{}",
-            hint.unwrap_or_default().trim(),
             filter,
-            navigation
+            navigation,
+            hint.unwrap_or_default().trim()
         );
         lines.push(Line::from(Span::styled(
             truncate_display(&line, max_width),
