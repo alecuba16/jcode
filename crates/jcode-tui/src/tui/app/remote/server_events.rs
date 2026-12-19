@@ -2932,6 +2932,10 @@ fn handle_server_event_inner(
                 app.pending_soft_interrupts.len()
             ));
             soft_interrupt::flush_stream(app);
+            // A wake that carries client ids is genuine pasted input, not a
+            // relayed worker report: `display_role` keeps it as `user` so the
+            // swarm envelope below never claims it.
+            let client_paste = !client_ids.is_empty();
             let role = soft_interrupt::display_role(display_role, &content, &client_ids);
             let injected_images = if jcode_session_types::transcript::is_human(&role) {
                 app.mark_soft_interrupt_injected(&content)
@@ -2941,8 +2945,9 @@ fn handle_server_event_inner(
             // The provider-facing role can stay `user` for a wake that is a
             // swarm delivery (legacy relays, and phone turns that carry no
             // caller id). Rendering follows the delivery envelope, not the
-            // role the model sees.
-            if matches!(role.as_str(), "user" | "system" | "background_task")
+            // role the model sees, unless a client claimed the input.
+            if (matches!(role.as_str(), "system" | "background_task")
+                || (role == "user" && !client_paste))
                 && let Some(swarm) =
                     super::super::remote_notifications::swarm_delivery_display_message(&content)
             {

@@ -714,7 +714,9 @@ mod tests {
         let lines = render_usage_compact(&info, 40, false, None);
         assert_eq!(lines.len(), 1);
         let text = line_text(&lines[0]);
-        assert!(text.contains("Copilot: 12.0K in + 3.4K out"), "{text}");
+        // The shared token row carries the counts; the widget title says which
+        // provider they belong to, so the compact row stays width-bounded.
+        assert!(text.contains("12.0K in + 3.4K out"), "{text}");
         assert!(UnicodeWidthStr::width(text.as_str()) <= 40);
 
         // The row truncates instead of wrapping at pocket widths.

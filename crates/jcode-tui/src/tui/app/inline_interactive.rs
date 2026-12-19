@@ -1889,6 +1889,7 @@ impl App {
             preview: false,
         };
 
+        let mut selection_identity = None;
         if let Some(previous) = self.inline_interactive_state.take()
             && previous.kind == PickerKind::Model
         {
@@ -1902,12 +1903,31 @@ impl App {
                     self.session.subagent_model.as_deref(),
                 );
             }
+            // Restore the selection by entry identity, not by row number: a
+            // catalog that inserts rows at the top shifts every row, so a
+            // positional restore silently moved the user's cursor to another
+            // model mid-refresh.
+            selection_identity = previous.selected_entry().map(model_entry_saved_spec);
             picker.preview = previous.preview;
             picker.filter = previous.filter;
             picker.selected = previous.selected;
             picker.column = previous.column.min(picker.max_navigable_column());
         }
         Self::apply_inline_interactive_filter(&mut picker);
+        if let Some(identity) = selection_identity
+            && let Some(entry_index) = picker
+                .entries
+                .iter()
+                .position(|entry| model_entry_saved_spec(entry) == identity)
+            && let Some(row) = picker
+                .filtered
+                .iter()
+                .position(|index| *index == entry_index)
+        {
+            picker.selected = row;
+        }
+        let last_row = picker.filtered.len().saturating_sub(1);
+        picker.selected = picker.selected.min(last_row);
         self.inline_interactive_state = Some(picker);
 
         if !preserve_input {

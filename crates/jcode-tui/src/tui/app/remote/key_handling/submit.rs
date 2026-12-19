@@ -10,6 +10,44 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
     remote: &mut RemoteConnection,
     prepared: input::PreparedInput,
 ) -> Result<()> {
+    // Remember the built-in command this submit represents before any handler
+    // can clear or rewrite the composer: the hosted client view reports the
+    // actions it was asked to run, and the remote paths return early.
+    let mut action = App::builtin_action(prepared.expanded.trim());
+    let result = dispatch_prepared_remote(app, remote, prepared, &mut action).await;
+    if result.is_ok()
+        && let Some(action) = action
+    {
+        app.note_client_action(action);
+    }
+    result
+}
+
+fn restore_failed_command(app: &mut App, prepared: input::PreparedInput, error: &anyhow::Error) {
+    let command = prepared
+        .expanded
+        .split_whitespace()
+        .next()
+        .unwrap_or("command")
+        .to_owned();
+    app.push_display_message(DisplayMessage::error(format!(
+        "Failed to send {command}: {error}"
+    )));
+    // Taking the composer already cleared its paste slots. Restore the
+    // expanded slash command, not dangling placeholders or the loop prompt.
+    app.input = prepared.expanded;
+    app.cursor_pos = app.input.len();
+    app.pending_images = prepared.images;
+    app.file_chips = prepared.file_chips;
+    app.set_status_notice("Command not sent. Draft restored.");
+}
+
+async fn dispatch_prepared_remote(
+    app: &mut App,
+    remote: &mut RemoteConnection,
+    prepared: input::PreparedInput,
+    action: &mut Option<crate::serverless::gateway::client_view::Action>,
+) -> Result<()> {
     {
         if !prepared.images.is_empty()
             && matches!(
@@ -95,11 +133,8 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
             if let Err(error) = remote.runtime_command(command, args).await {
                 // Keep the slash draft when the daemon write fails instead of
                 // unwinding the event loop or claiming the command was sent.
-                super::input_dispatch::restore_prepared_remote_input(app, prepared);
-                app.push_display_message(DisplayMessage::error(format!(
-                    "Failed to send {command}: {error}"
-                )));
-                app.set_status_notice("Command not sent. Draft restored.");
+                restore_failed_command(app, prepared, &error);
+                *action = None;
                 return Ok(());
             }
             app.set_status_notice(format!("Requested remote {command}"));
@@ -1147,16 +1182,8 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
             Ok(true) => return Ok(()),
             Ok(false) => {}
             Err(error) => {
-                let command = prepared
-                    .expanded
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("command");
-                app.push_display_message(DisplayMessage::error(format!(
-                    "Failed to send {command}: {error}"
-                )));
-                super::input_dispatch::restore_prepared_remote_input(app, prepared);
-                app.set_status_notice("Command not sent. Draft restored.");
+                restore_failed_command(app, prepared, &error);
+                *action = None;
                 return Ok(());
             }
         }

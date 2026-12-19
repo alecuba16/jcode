@@ -200,7 +200,7 @@ fn model_suggestions_show_up_to_sixteen_options_and_keep_selection_visible() {
     assert!(!hint_text.contains("custom-model"), "{hint_text}");
     // Model-kind rows use the wider sixteen-row limit; the reserved hint row
     // and the "+N more" indicator ride along without wrapping.
-    for (height, options) in [(2usize, 1usize), (3, 2), (10, 9), (17, 16), (30, 16)] {
+    for (height, options) in [(2u16, 1usize), (3, 2), (10, 9), (17, 16), (30, 16)] {
         let lines = render_model_suggestions(&state, 120, 32, height);
         let text = lines.join("\n");
         assert_eq!(text.matches("custom-model-").count(), options, "{text}");
