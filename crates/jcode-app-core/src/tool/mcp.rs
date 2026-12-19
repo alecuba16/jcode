@@ -522,7 +522,7 @@ fn connection_config(
         }
         return configured.ok_or_else(|| anyhow::anyhow!("'command' or 'url' is required for connect action (server is not in the MCP config)"));
     }
-    if params.url.is_some() {
+    if let Some(url) = params.url.as_deref() {
         if params.args.is_some() || params.env.is_some() {
             anyhow::bail!("'args' and 'env' are only supported for stdio MCP servers");
         }
@@ -530,7 +530,7 @@ fn connection_config(
         if !matches!(transport, "http" | "streamable-http" | "sse") {
             anyhow::bail!("Remote 'transport' must be 'http', 'streamable-http', or 'sse'");
         }
-        validate_remote_url(params.url.as_deref().expect("remote URL"))?;
+        validate_remote_url(url)?;
     } else {
         if params
             .command
@@ -583,7 +583,12 @@ pub struct McpManagementTool {
     /// Optional channel to emit ServerEvent::McpStatus after a toggle so the
     /// remote/client UI refreshes immediately. Set by the server path; the
     /// local TUI path manages its own mcp_server_names from the manager.
-    event_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::protocol::ServerEvent>>,
+    ///
+    /// Held weakly on purpose: the tool is registered into a registry that
+    /// outlives the discovery tasks owning the channel, and a strong clone here
+    /// kept the event stream open forever, so consumers waiting for the stream
+    /// to close (the MCP readiness contract) blocked instead of finishing.
+    event_tx: Option<tokio::sync::mpsc::WeakUnboundedSender<crate::protocol::ServerEvent>>,
 }
 
 impl McpManagementTool {
@@ -608,14 +613,14 @@ impl McpManagementTool {
         mut self,
         event_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::protocol::ServerEvent>>,
     ) -> Self {
-        self.event_tx = event_tx;
+        self.event_tx = event_tx.map(|tx| tx.downgrade());
         self
     }
 
     /// Emit an McpStatus event reflecting the currently connected servers and
     /// their tool counts, so the UI refreshes after a toggle.
     async fn emit_mcp_status(&self) {
-        let Some(tx) = &self.event_tx else {
+        let Some(tx) = self.event_tx.as_ref().and_then(|tx| tx.upgrade()) else {
             return;
         };
         let manager = self.manager.read().await;
