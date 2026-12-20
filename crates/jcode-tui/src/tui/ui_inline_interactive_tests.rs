@@ -41,7 +41,11 @@ fn account_priority_titles_and_normalized_colors_are_width_safe() {
         bright,
         account_priority_color(base, 90, [90, 90].into_iter())
     );
-    assert!(model_picker_top_hint(&picker).unwrap().contains("Ctrl+R"));
+    assert!(
+        model_picker_top_hint(&picker, Default::default())
+            .unwrap()
+            .contains("Ctrl+R")
+    );
 }
 
 #[test]
@@ -124,7 +128,7 @@ fn model_suggestions_align_provider_and_method_columns() {
     picker.filtered.push(1);
     for preview in [false, true] {
         picker.preview = preview;
-        let lines = model_suggestion_lines(&picker, 3);
+        let lines = model_suggestion_lines(&picker, 3, 120, Default::default());
         let texts: Vec<String> = lines
             .iter()
             .take(2)
@@ -137,10 +141,25 @@ fn model_suggestions_align_provider_and_method_columns() {
             .collect();
         let column =
             |row: usize, label: &str| display_width(&texts[row][..texts[row].find(label).unwrap()]);
-        assert_eq!(column(0, "openai"), column(1, "Anthropic"));
+        // "Anthropic" exceeds the provider column budget, so the row keeps the
+        // shared column start with an ellipsized prefix instead of wrapping.
+        assert!(
+            texts[1].contains("Anthro…"),
+            "long provider truncates, got {:?}",
+            texts[1]
+        );
+        assert_eq!(column(0, "openai"), column(1, "Anthro…"));
         assert_eq!(column(0, "oauth"), column(1, "api key"));
         assert!(texts[0].contains("default current"));
         assert!(texts[1].contains("Sep 2026"));
+        // Every row is exactly one visual row bounded by the terminal width.
+        for text in &texts {
+            assert!(
+                display_width(text) <= 120,
+                "row must fit max_width, got {:?}",
+                text
+            );
+        }
     }
 }
 
@@ -151,22 +170,42 @@ fn model_suggestions_measure_only_visible_filtered_rows() {
     hidden.name = "x".repeat(200);
     hidden.options[0].provider = "y".repeat(200);
     picker.entries.push(hidden);
-    let baseline = model_suggestion_lines(&picker, 1);
+    // available_rows must cover one model row plus the always-reserved hint
+    // row; the renderer shrinks visible rows before it ever drops the hint.
+    let baseline = model_suggestion_lines(&picker, 2, 120, Default::default());
+    assert_eq!(baseline.len(), 2, "one row plus the reserved hint row");
     picker.filtered.push(1);
-    let lines = model_suggestion_lines(&picker, 1);
-    // The only difference is the remaining-results indicator.
+    let lines = model_suggestion_lines(&picker, 2, 120, Default::default());
+    // The hidden 200-char entry must not inflate the visible row's columns:
+    // the only difference is the remaining-results indicator span.
     assert_eq!(
         lines[0].spans[..lines[0].spans.len() - 1],
         baseline[0].spans
     );
+    // The reserved hint row stays identical whether rows are hidden or not.
+    assert_eq!(lines[1].spans, baseline[1].spans);
     picker.filtered = vec![1, 0];
     picker.selected = 1;
-    let scrolled = model_suggestion_lines(&picker, 1);
+    let scrolled = model_suggestion_lines(&picker, 2, 120, Default::default());
     assert_eq!(
         scrolled[0].spans[..scrolled[0].spans.len() - 1],
         baseline[0].spans
     );
-    assert!(model_suggestion_lines(&picker, 0).is_empty());
+    assert_eq!(scrolled[1].spans, baseline[1].spans);
+    assert!(model_suggestion_lines(&picker, 0, 120, Default::default()).is_empty());
+    // Zero model rows still reserves the hint when any row fits nowhere else.
+    let hint_only = model_suggestion_lines(&picker, 1, 120, Default::default());
+    assert_eq!(
+        hint_only.len(),
+        1,
+        "terminal too short must still show the hint"
+    );
+    let hint_text: String = hint_only[0]
+        .spans
+        .iter()
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(hint_text.contains("Ctrl+T target"));
 }
 
 fn sample_account_picker(mixed_providers: bool) -> crate::tui::InlineInteractiveState {
@@ -404,7 +443,7 @@ fn oauth_email_is_visible_in_unselected_suggestion_rows_and_width_scan() {
     picker.selected = 1;
     picker.entries[0].options[0].api_method = "claude-oauth@personal".into();
     picker.entries[0].options[0].detail = "account f***n@example.com".into();
-    let lines = model_suggestion_lines(&picker, 6);
+    let lines = model_suggestion_lines(&picker, 6, 120, Default::default());
     assert!(
         lines
             .iter()
@@ -475,13 +514,42 @@ fn model_picker_shows_default_shortcut_hint() {
 #[test]
 fn model_picker_keybind_hint_mentions_default_and_favorites() {
     let picker = sample_picker();
-    let hint = model_picker_top_hint(&picker).expect("active model picker should show hint");
+    let hint = model_picker_top_hint(&picker, Default::default())
+        .expect("active model picker should show hint");
 
     assert!(hint.contains("Ctrl+O set default"));
     assert!(hint.contains("Ctrl+N favorite"));
     // The marking chord must advertise the verb so it reads as a toggle on
     // the highlighted row, not as opening another picker.
     assert!(hint.contains("Alt+M mark memory model"));
+}
+
+/// Every Ctrl+T target names itself in the hint, so the user always knows
+/// which surface Enter will write to.
+#[test]
+fn model_picker_hint_names_each_ctrl_t_target() {
+    let picker = sample_picker();
+    for (target, name) in [
+        (crate::tui::ModelPickerTarget::Current, "CURRENT"),
+        (crate::tui::ModelPickerTarget::Default, "DEFAULT"),
+        (crate::tui::ModelPickerTarget::Swarm, "SWARM"),
+        (crate::tui::ModelPickerTarget::Memory, "MEMORY"),
+    ] {
+        let hint = model_picker_top_hint(&picker, target)
+            .unwrap_or_else(|| panic!("target {name} should show a hint"));
+        assert!(
+            hint.contains("Ctrl+T"),
+            "target {name} hint must mention Ctrl+T: {hint}"
+        );
+        assert!(
+            hint.contains(name),
+            "target {name} hint must name the target: {hint}"
+        );
+        assert!(
+            hint.contains("Ctrl+O set default"),
+            "target {name} hint must keep the Ctrl+O wording: {hint}"
+        );
+    }
 }
 
 #[test]
@@ -494,7 +562,8 @@ fn swarm_agent_model_picker_permanently_links_to_swarm_prompt_command() {
         };
     }
 
-    let hint = model_picker_top_hint(&picker).expect("swarm picker should show prompt hint");
+    let hint = model_picker_top_hint(&picker, Default::default())
+        .expect("swarm picker should show prompt hint");
     assert!(hint.contains("/swarm-prompt"));
     assert!(hint.contains("swarm routing"));
 }
@@ -513,7 +582,7 @@ fn agents_pickers_name_their_scope_and_the_toggle() {
             option.detail = format!("[session] {}", option.detail);
         }
     }
-    let hint = model_picker_top_hint(&picker).expect("session hint");
+    let hint = model_picker_top_hint(&picker, Default::default()).expect("session hint");
     assert!(hint.contains("THIS SESSION ONLY"), "{hint}");
     assert!(hint.contains("Ctrl+G global default"), "{hint}");
 
@@ -522,7 +591,7 @@ fn agents_pickers_name_their_scope_and_the_toggle() {
             option.detail = option.detail.replacen("[session]", "[global]", 1);
         }
     }
-    let hint = model_picker_top_hint(&picker).expect("global hint");
+    let hint = model_picker_top_hint(&picker, Default::default()).expect("global hint");
     assert!(hint.contains("GLOBAL DEFAULT"), "{hint}");
     assert!(hint.contains("Ctrl+G this session"), "{hint}");
 
@@ -532,11 +601,11 @@ fn agents_pickers_name_their_scope_and_the_toggle() {
         entry.name = "Swarm [global]".to_string();
         entry.action = crate::tui::PickerAction::AgentTarget(crate::tui::AgentModelTarget::Swarm);
     }
-    let hint = model_picker_top_hint(&roles).expect("role list hint");
+    let hint = model_picker_top_hint(&roles, Default::default()).expect("role list hint");
     assert!(hint.contains("GLOBAL DEFAULT"), "{hint}");
 
     // The plain /model picker keeps its own key hint.
-    let hint = model_picker_top_hint(&sample_picker()).expect("model hint");
+    let hint = model_picker_top_hint(&sample_picker(), Default::default()).expect("model hint");
     assert!(hint.contains("Ctrl+O set default"), "{hint}");
 }
 

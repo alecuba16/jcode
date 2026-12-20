@@ -2928,6 +2928,14 @@ fn scan_opencode_model_provider(messages_root: &Path) -> (Option<String>, Option
     (model, provider_key.or_else(|| Some("opencode".to_string())))
 }
 
+pub(super) fn load_opencode_external_preview(path: &Path) -> Option<ExternalPreview> {
+    let (session, search) = load_opencode_session_info(path).ok().flatten()?;
+    Some(ExternalPreview {
+        messages: session.messages_preview,
+        search,
+    })
+}
+
 fn load_opencode_session_stub(path: &Path) -> Result<Option<SessionInfo>> {
     let value: serde_json::Value = serde_json::from_reader(File::open(path)?)?;
     let session_id = value

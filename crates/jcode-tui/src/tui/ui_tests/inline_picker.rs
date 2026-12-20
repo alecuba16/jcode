@@ -115,6 +115,39 @@ fn render_model_suggestions(
 }
 
 #[test]
+fn model_picker_hint_stays_one_row_at_narrow_widths() {
+    // UI chrome never wraps: at narrow widths the target hint must occupy a
+    // single logical row, truncated with an ellipsis instead of wrapping.
+    for (target, name) in [
+        (crate::tui::ModelPickerTarget::Current, "CURRENT"),
+        (crate::tui::ModelPickerTarget::Default, "DEFAULT"),
+        (crate::tui::ModelPickerTarget::Swarm, "SWARM"),
+        (crate::tui::ModelPickerTarget::Memory, "MEMORY"),
+    ] {
+        for width in [20u16, 40, 80] {
+            let mut state = model_picker_state();
+            state.model_picker_target = target;
+            let lines = render_inline_picker(&state, width, 12);
+            let hint_rows = lines.iter().filter(|line| line.contains("Ctrl+T")).count();
+            assert_eq!(
+                hint_rows,
+                1,
+                "target {name} at width {width} must render the hint on exactly one row:\n{}",
+                lines.join("\n")
+            );
+            let hint_row = lines
+                .iter()
+                .find(|line| line.contains("Ctrl+T"))
+                .expect("hint row with Ctrl+T");
+            assert!(
+                hint_row.chars().count() <= width as usize,
+                "target {name} hint must be truncated to the terminal width: {hint_row}"
+            );
+        }
+    }
+}
+
+#[test]
 fn model_suggestions_replace_box_above_input_in_preview_and_focused_modes() {
     for preview in [true, false] {
         let mut state = model_picker_state();
@@ -123,11 +156,20 @@ fn model_suggestions_replace_box_above_input_in_preview_and_focused_modes() {
         let lines = render_model_suggestions(&state, 120, 20, 12);
         let text = lines.join("\n");
         assert!(text.contains("GPT-5.4"), "{text}");
-        assert!(text.contains("openai"), "{text}");
+        // The provider cell truncates to its column budget instead of wrapping:
+        // "openai" shares the row with the method column on one visual line.
+        assert!(text.contains("ope…"), "{text}");
         assert!(text.contains("current"), "{text}");
         assert!(text.contains("type high or effort:all"), "{text}");
         assert!(text.contains("Ctrl+N favorite"), "{text}");
         assert!(!text.contains('╭') && !text.contains('│'), "{text}");
+        // Rows never wrap: every non-empty line fits the terminal width.
+        for line in &lines {
+            assert!(
+                line.chars().count() <= 120,
+                "row must fit the terminal width: {line}"
+            );
+        }
         assert!(lines[12..].iter().all(|line| line.trim().is_empty()));
     }
 }
@@ -281,7 +323,12 @@ fn model_suggestions_show_focused_filter_and_route_focus() {
     let picker = state.inline_interactive_state.as_mut().unwrap();
     picker.filter = "gpt".to_string();
     picker.column = 1;
-    let lines = crate::tui::ui::inline_interactive_ui::model_suggestion_lines(picker, 10);
+    let lines = crate::tui::ui::inline_interactive_ui::model_suggestion_lines(
+        picker,
+        10,
+        120,
+        Default::default(),
+    );
     let text = lines
         .iter()
         .map(ToString::to_string)
@@ -289,12 +336,20 @@ fn model_suggestions_show_focused_filter_and_route_focus() {
         .join("\n");
     assert!(text.contains("Filter: gpt"), "{text}");
     assert!(text.contains("↑↓ route"), "{text}");
+    // Column 1 focus underlines the provider cell, which may be ellipsized to
+    // fit its column budget; the underline must land on the provider span.
+    let provider_span = lines[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains(" · ") || span.content.contains('…'))
+        .map(|span| span.content.clone())
+        .unwrap_or_default();
     assert!(
-        lines[0]
-            .spans
-            .iter()
-            .any(|span| span.content.contains("openai")
-                && span.style.add_modifier.contains(Modifier::UNDERLINED))
+        lines[0].spans.iter().any(|span| {
+            span.style.add_modifier.contains(Modifier::UNDERLINED)
+                && (span.content.contains("ope") || span.content.contains("openai"))
+        }),
+        "provider span {provider_span:?} must be underlined for column focus, got: {text}"
     );
 }
 

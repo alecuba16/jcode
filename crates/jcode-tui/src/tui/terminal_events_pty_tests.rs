@@ -160,20 +160,19 @@ fn run_theme_pty(scenario: &str) {
         ws_ypixel: 0,
     };
     // SAFETY: openpty initializes both descriptors, with no name or termios.
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        },
-        0
-    );
+    let openpty_result = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    assert_eq!(openpty_result, 0);
     // SAFETY: these descriptors are newly allocated and exclusively owned.
     let mut master = unsafe { std::fs::File::from_raw_fd(master) };
+    // SAFETY: the slave descriptor is newly allocated and exclusively owned.
     let slave = unsafe { std::fs::File::from_raw_fd(slave) };
     let home = tempfile::tempdir().unwrap();
     let mut command = jcode_env::command(std::env::current_exe().unwrap());

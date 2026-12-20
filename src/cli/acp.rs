@@ -1501,6 +1501,7 @@ impl AcpRuntime {
                     .send(&Request::SetModel {
                         id,
                         model: model.clone(),
+                        persist_default: true,
                     })
                     .await?;
                 wait_for_model_changed(session, id).await?;

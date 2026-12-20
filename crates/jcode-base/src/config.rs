@@ -765,6 +765,7 @@ impl Default for Config {
             autoreview: AutoReviewConfig::default(),
             autojudge: AutoJudgeConfig::default(),
             launch_hotkeys: LaunchHotkeysConfig::default(),
+            memory_optimize: MemoryOptimizeConfig::default(),
             desktop: None,
         }
     }
@@ -1177,3 +1178,7 @@ mod mcp_tests;
 #[cfg(test)]
 #[path = "config_color_tests.rs"]
 mod color_tests;
+
+#[cfg(test)]
+#[path = "config/config_lock_tests.rs"]
+mod config_lock_tests;
