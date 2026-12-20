@@ -1773,8 +1773,9 @@ pub struct App {
     // Scroll bookmark: stashed scroll position for quick teleport back
     scroll_bookmark: Option<usize>,
     // Stashed input: saved via Ctrl+S for later retrieval. Chips ride
-    // along so restoring does not silently drop attached files (A3).
-    stashed_input: Option<InputUndoEntry>,
+    // along in the draft so restoring does not silently drop attached
+    // files (A3).
+    stashed_input: Option<input::ComposerDraft>,
     // Undo history for in-progress input editing (Ctrl+Z). File chips are
     // snapshot alongside the text so undo restores attachments too.
     input_undo_stack: Vec<InputUndoEntry>,
