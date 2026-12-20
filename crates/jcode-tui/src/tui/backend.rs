@@ -973,7 +973,9 @@ impl RemoteConnection {
     /// server may even defer that mutation while a resumed agent is busy.
     /// Fail closed before dispatching any startup work on a different route.
     pub(crate) async fn confirm_initial_model(&mut self, model: &str) -> Result<()> {
-        let request = self.set_model(model).await?;
+        // A CLI --model pin is a user choice: persist it as the config default
+        // so it survives relaunch, like an in-session picker switch.
+        let request = self.set_model(model, true).await?;
         let mut events = std::collections::VecDeque::new();
         loop {
             let event = match self.next_event().await {
@@ -1017,12 +1019,14 @@ impl RemoteConnection {
         selection: crate::provider::RouteSelection,
         persist_default: bool,
     ) -> Result<u64> {
-        self.set_route_selection_with_retry(selection, false).await
+        self.set_route_selection_with_retry(selection, persist_default, false)
+            .await
     }
 
     pub(super) async fn set_route_selection_with_retry(
         &mut self,
         selection: crate::provider::RouteSelection,
+        persist_default: bool,
         retry_failed_input: bool,
     ) -> Result<u64> {
         let id = self.next_request_id;
@@ -1031,6 +1035,7 @@ impl RemoteConnection {
             selection,
             automatic_failover: false,
             retry_failed_input,
+            persist_default,
         };
         self.next_request_id += 1;
         self.send_request(request).await?;
@@ -1050,6 +1055,7 @@ impl RemoteConnection {
             selection,
             automatic_failover: true,
             retry_failed_input: false,
+            persist_default: false,
         })
         .await?;
         Ok(id)

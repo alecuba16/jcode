@@ -1,9 +1,9 @@
 {
-  "total": 3835,
+  "total": 3839,
   "totals_by_pattern": {
-    "dot_ok": 1617,
-    "let_underscore": 1275,
-    "unwrap_or_default": 943
+    "dot_ok": 1619,
+    "let_underscore": 1276,
+    "unwrap_or_default": 944
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -2969,7 +2969,7 @@
     "crates/jcode-tui/src/tui/tui_text_filter.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
-      "unwrap_or_default": 2
+      "unwrap_or_default": 1
     },
     "crates/jcode-tui/src/tui/ui.rs": {
       "dot_ok": 5,
@@ -3029,7 +3029,7 @@
     "crates/jcode-tui/src/tui/ui_inline_interactive.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
-      "unwrap_or_default": 2
+      "unwrap_or_default": 3
     },
     "crates/jcode-tui/src/tui/ui_input.rs": {
       "dot_ok": 2,
