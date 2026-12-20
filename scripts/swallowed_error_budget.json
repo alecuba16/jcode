@@ -1,8 +1,8 @@
 {
-  "total": 3835,
+  "total": 3838,
   "totals_by_pattern": {
-    "dot_ok": 1617,
-    "let_underscore": 1275,
+    "dot_ok": 1619,
+    "let_underscore": 1276,
     "unwrap_or_default": 943
   },
   "tracked_files": {
@@ -1051,6 +1051,11 @@
       "let_underscore": 2,
       "unwrap_or_default": 0
     },
+    "crates/jcode-base/src/mcp/mcp_toggle.rs": {
+      "dot_ok": 2,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-base/src/mcp/pool.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
@@ -1058,7 +1063,7 @@
     },
     "crates/jcode-base/src/mcp/protocol.rs": {
       "dot_ok": 2,
-      "let_underscore": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 2
     },
     "crates/jcode-base/src/mcp/schema_cache.rs": {
