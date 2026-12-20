@@ -82,7 +82,7 @@
     "crates/jcode-tui/src/tui/app/hotkey_feedback.rs": 1227,
     "crates/jcode-tui/src/tui/app/inline_interactive.rs": 3855,
     "crates/jcode-tui/src/tui/app/input.rs": 4219,
-    "crates/jcode-tui/src/tui/app/model_context.rs": 2012,
+    "crates/jcode-tui/src/tui/app/model_context.rs": 2013,
     "crates/jcode-tui/src/tui/app/navigation.rs": 1927,
     "crates/jcode-tui/src/tui/app/onboarding_flow_control.rs": 1791,
     "crates/jcode-tui/src/tui/app/remote.rs": 2111,
