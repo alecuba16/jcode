@@ -2922,7 +2922,7 @@
       "unwrap_or_default": 2
     },
     "crates/jcode-tui/src/tui/session_picker/loading.rs": {
-      "dot_ok": 29,
+      "dot_ok": 25,
       "let_underscore": 4,
       "unwrap_or_default": 14
     },
@@ -2940,6 +2940,11 @@
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 3
+    },
+    "crates/jcode-tui/src/tui/session_picker/loading_walk.rs": {
+      "dot_ok": 4,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/session_picker/render.rs": {
       "dot_ok": 0,
