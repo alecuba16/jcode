@@ -1412,6 +1412,9 @@ pub struct FeatureConfig {
     /// option, in seconds. `0` (default) blocks forever until the user
     /// answers, the client disconnects, or the turn is shut down.
     pub decision_timeout_secs: u64,
+    /// Fold large tool output once at capture; sent history stays frozen, so
+    /// prompt caches stay valid (default: false).
+    pub output_folding: bool,
     /// Update channel: "stable" (default), "preview" (v1 previews), or "main" (latest commits).
     pub update_channel: UpdateChannel,
     /// Run sessions on the serverless runtime. `None` = never chose (off).
@@ -1434,6 +1437,7 @@ impl Default for FeatureConfig {
             kv_cache_miss_notices: true,
             decisions: true,
             decision_timeout_secs: 0,
+            output_folding: false,
             update_channel: UpdateChannel::default(),
             serverless: None,
         }

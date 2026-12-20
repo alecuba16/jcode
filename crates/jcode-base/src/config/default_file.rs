@@ -428,6 +428,10 @@ decisions = true
 # disconnects, or the turn is shut down.
 # Env override: JCODE_DECISION_TIMEOUT_SECS
 decision_timeout_secs = 0
+# Fold large tool output before it enters session history. Runs once at capture
+# time and never rewrites already-sent messages, so provider prompt caches stay
+# valid. Off by default; enable with /fold on.
+output_folding = false
 # Update channel: "stable" (releases only) or "main" (latest commits on push)
 # Set to "main" for bleeding edge updates every time code is pushed
 update_channel = "stable"
