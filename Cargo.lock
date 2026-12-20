@@ -3704,6 +3704,7 @@ dependencies = [
  "jcode-provider-antigravity-runtime",
  "jcode-provider-copilot-runtime",
  "jcode-provider-core",
+ "jcode-provider-cursor-acp-runtime",
  "jcode-provider-cursor-runtime",
  "jcode-provider-doctor",
  "jcode-provider-gemini-runtime",
@@ -4291,6 +4292,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -4415,6 +4417,22 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "zstd",
+]
+
+[[package]]
+name = "jcode-provider-cursor-acp-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "jcode-env",
+ "jcode-message-types",
+ "jcode-provider-core",
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -4623,6 +4641,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-stream",
