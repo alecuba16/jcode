@@ -1,8 +1,8 @@
 {
-  "total": 3839,
+  "total": 3836,
   "totals_by_pattern": {
-    "dot_ok": 1619,
-    "let_underscore": 1276,
+    "dot_ok": 1617,
+    "let_underscore": 1275,
     "unwrap_or_default": 944
   },
   "tracked_files": {
@@ -359,7 +359,7 @@
     "crates/jcode-app-core/src/server/swarm.rs": {
       "dot_ok": 8,
       "let_underscore": 5,
-      "unwrap_or_default": 9
+      "unwrap_or_default": 10
     },
     "crates/jcode-app-core/src/server/swarm_channels.rs": {
       "dot_ok": 0,
@@ -1211,11 +1211,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
-    "crates/jcode-base/src/provider/route_builders.rs": {
-      "dot_ok": 1,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-base/src/provider/selection.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
@@ -1686,11 +1681,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
-    "crates/jcode-provider-core/src/image_capability.rs": {
-      "dot_ok": 1,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-provider-core/src/models.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -1868,7 +1858,7 @@
     },
     "crates/jcode-provider-openrouter-runtime/src/openrouter_sse_stream.rs": {
       "dot_ok": 1,
-      "let_underscore": 8,
+      "let_underscore": 7,
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-openrouter-runtime/src/request_headers.rs": {
@@ -3029,7 +3019,7 @@
     "crates/jcode-tui/src/tui/ui_inline_interactive.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
-      "unwrap_or_default": 3
+      "unwrap_or_default": 2
     },
     "crates/jcode-tui/src/tui/ui_input.rs": {
       "dot_ok": 2,
