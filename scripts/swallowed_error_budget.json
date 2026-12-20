@@ -1,9 +1,9 @@
 {
-  "total": 3844,
+  "total": 3843,
   "totals_by_pattern": {
-    "dot_ok": 1625,
-    "let_underscore": 1276,
-    "unwrap_or_default": 943
+    "dot_ok": 1621,
+    "let_underscore": 1275,
+    "unwrap_or_default": 947
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -1496,11 +1496,6 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
-    "crates/jcode-core/src/console.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-core/src/stdin_detect.rs": {
       "dot_ok": 3,
       "let_underscore": 0,
@@ -2922,7 +2917,7 @@
       "unwrap_or_default": 2
     },
     "crates/jcode-tui/src/tui/session_picker/loading.rs": {
-      "dot_ok": 25,
+      "dot_ok": 29,
       "let_underscore": 4,
       "unwrap_or_default": 14
     },
@@ -2941,20 +2936,10 @@
       "let_underscore": 0,
       "unwrap_or_default": 3
     },
-    "crates/jcode-tui/src/tui/session_picker/loading_walk.rs": {
-      "dot_ok": 4,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
-    },
     "crates/jcode-tui/src/tui/session_picker/render.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
       "unwrap_or_default": 2
-    },
-    "crates/jcode-tui/src/tui/terminal_events.rs": {
-      "dot_ok": 8,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/terminal_setup.rs": {
       "dot_ok": 0,
@@ -3135,6 +3120,16 @@
       "dot_ok": 1,
       "let_underscore": 3,
       "unwrap_or_default": 5
+    },
+    "src/cli/acp/event_mapper.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
+    },
+    "src/cli/acp/session_list.rs": {
+      "dot_ok": 4,
+      "let_underscore": 0,
+      "unwrap_or_default": 3
     },
     "src/cli/acp/subagents.rs": {
       "dot_ok": 1,
