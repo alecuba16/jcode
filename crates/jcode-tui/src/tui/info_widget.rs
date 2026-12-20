@@ -844,6 +844,8 @@ pub struct InfoWidgetData {
     pub swarm_info: Option<SwarmInfo>,
     /// Background tasks status
     pub background_info: Option<BackgroundInfo>,
+    /// Connected MCP servers with their tool counts.
+    pub mcp_servers: Vec<(String, usize)>,
     /// Subscription usage info
     pub usage_info: Option<UsageInfo>,
     /// Show consumed rather than remaining percentages in usage limits.
@@ -942,6 +944,7 @@ impl InfoWidgetData {
             && self.memory_info.is_none()
             && self.swarm_info.is_none()
             && self.background_info.is_none()
+            && self.mcp_servers.is_empty()
             && self.diagrams.is_empty()
             && self.cloud_info.is_none()
             && self.workspace_rows.is_empty()

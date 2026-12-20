@@ -95,6 +95,7 @@ include!("tests/ssh_remote.rs");
 include!("tests/model_persist_config.rs");
 include!("tests/skill_startup.rs");
 include!("tests/serverless_local_resume.rs");
+include!("tests/mcp_server_names.rs");
 
 #[test]
 fn kv_cache_signature_ignores_non_transmitted_message_metadata() {

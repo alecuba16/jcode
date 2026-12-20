@@ -1193,6 +1193,8 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
         return QueueOutcome::NotFound;
     }
 
+    // No live queue took the message (none registered, agent busy, or a
+    // poisoned queue lock): persist it so reconnect or headless resume finds it.
     match crate::soft_interrupt_store::append(
         session_id,
         SoftInterruptMessage {
@@ -1213,11 +1215,14 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
         }
     }
 }
-
-/// Whether a queued soft interrupt reached a live consumer or was only saved
-/// to disk for a session with no available live queue.
+/// Whether a queued soft interrupt reached a live consumer or was merely
+/// persisted to disk for a session with no live agent.
 pub(super) enum QueueOutcome {
+    /// The interrupt landed in a live queue (registered or agent-held).
     Delivered,
+    /// The interrupt was persisted to disk for a session with no live agent,
+    /// e.g. while the owning client is disconnected.
     PersistedOnly,
+    /// The session is unknown: nothing was queued or persisted.
     NotFound,
 }

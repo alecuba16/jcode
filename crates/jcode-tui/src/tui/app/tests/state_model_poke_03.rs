@@ -1126,6 +1126,7 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
     clear_persisted_test_ui_state();
     crate::tui::ui::clear_test_render_state_for_tests();
 
+    with_temp_jcode_home(|| {
         let refreshes = StdArc::new(AtomicUsize::new(0));
         let set_model_attempts = StdArc::new(AtomicUsize::new(0));
         let provider: Arc<dyn Provider> = Arc::new(FailingPostLoginCatalogProvider {
@@ -1169,23 +1170,23 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
             }
         });
 
-    assert_eq!(refreshes.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        set_model_attempts.load(Ordering::SeqCst),
-        0,
-        "local refresh failure must not try to switch models from an unavailable catalog"
-    );
-    assert!(activity.message.contains("Saved credentials are active"));
-    assert!(
-        activity
-            .message
-            .contains("server auth-change catalog refresh")
-    );
-    assert!(activity.message.contains("fixture refresh failed"));
-    assert!(!activity.message.contains("Login: failed"));
-    assert!(!activity.message.contains("Unable to sign in"));
-    assert!(!activity.message.contains("did not switch models"));
-    })
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            set_model_attempts.load(Ordering::SeqCst),
+            0,
+            "local refresh failure must not try to switch models from an unavailable catalog"
+        );
+        assert!(activity.message.contains("Saved credentials are active"));
+        assert!(
+            activity
+                .message
+                .contains("server auth-change catalog refresh")
+        );
+        assert!(activity.message.contains("fixture refresh failed"));
+        assert!(!activity.message.contains("Login: failed"));
+        assert!(!activity.message.contains("Unable to sign in"));
+        assert!(!activity.message.contains("did not switch models"));
+    });
 }
 
 #[test]
@@ -1194,6 +1195,7 @@ fn test_model_picker_opens_simplified_state_before_async_routes_complete() {
     clear_persisted_test_ui_state();
     crate::tui::ui::clear_test_render_state_for_tests();
 
+    with_temp_jcode_home(|| {
         let calls = StdArc::new(AtomicUsize::new(0));
         let provider: Arc<dyn Provider> = Arc::new(CountingModelRoutesProvider {
             calls: StdArc::clone(&calls),
@@ -1229,35 +1231,6 @@ fn test_model_picker_opens_simplified_state_before_async_routes_complete() {
         assert!(picker.entries.len() >= 2);
         assert_eq!(app.status_notice(), Some("Model list updated".to_string()));
     });
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let registry = rt.block_on(crate::tool::Registry::new(provider.clone()));
-    let mut app = App::new_for_test_harness(provider, registry);
-    app.queue_mode = false;
-    app.diff_mode = crate::config::DiffDisplayMode::Inline;
-
-    app.open_model_picker();
-
-    let picker = app
-        .inline_interactive_state
-        .as_ref()
-        .expect("loading picker should open immediately");
-    assert_eq!(picker.entries.len(), 1);
-    assert_eq!(picker.entries[0].name, "counting-a");
-    assert_eq!(picker.entries[0].options[0].detail, "simplified catalog");
-    assert!(app.pending_model_picker_load.is_some());
-    assert_eq!(
-        app.status_notice(),
-        Some("Updating model routes…".to_string())
-    );
-
-    wait_for_model_picker_load(&mut app);
-    let picker = app
-        .inline_interactive_state
-        .as_ref()
-        .expect("hydrated picker should still be open");
-    assert!(picker.entries.len() >= 2);
-    assert_eq!(app.status_notice(), Some("Model list updated".to_string()));
-    })
 }
 
 #[test]

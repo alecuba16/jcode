@@ -455,6 +455,22 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn mcp_section_height_mirrors_the_one_line_renderer() {
+        let data = InfoWidgetData {
+            model: Some("gpt-test".to_string()),
+            mcp_servers: vec![("filesystem".to_string(), 5), ("github".to_string(), 2)],
+            ..Default::default()
+        };
+        // Wide widget: the joined line fits, so the MCP section is one row.
+        let wide = compute_page_layout(&data, 60, 10);
+        assert_eq!(wide.max_page_height, 1, "model(0) + mcp(1) = 1");
+        // Narrow widget: neither the full nor the compact joined line fits,
+        // so the renderer falls back to a header plus one row per server.
+        let narrow = compute_page_layout(&data, 20, 10);
+        assert_eq!(narrow.max_page_height, 3, "mcp header + 2 servers = 3");
+    }
+
+    #[test]
     fn compute_page_layout_falls_back_to_compact_page() {
         let data = InfoWidgetData {
             upstream_provider: Some("upstream".into()),

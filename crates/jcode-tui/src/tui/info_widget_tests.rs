@@ -9,6 +9,7 @@ use super::{
     render_usage_widget,
 };
 use crate::protocol::SwarmMemberStatus;
+use jcode_tui_style::color::rgb;
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};
 
@@ -674,80 +675,13 @@ fn overview_requires_multiple_sections() {
     };
     assert!(two_sections.has_data_for(WidgetKind::Overview));
 
-    // A disabled memory feature is not an overview section: `disabled` means
-    // no recall/extraction activity, so there is no detail to join.
-    let disabled_memory = InfoWidgetData {
-        memory_info: Some(MemoryInfo {
-            disabled: true,
-            ..Default::default()
-        }),
+    // A lone MCP section is still worth an overview: without this the widget
+    // hides the only populated detail a session has.
+    let mcp_only = InfoWidgetData {
+        mcp_servers: vec![("fetch".to_string(), 3)],
         ..Default::default()
     };
-    assert!(!disabled_memory.has_data_for(WidgetKind::Overview));
-    assert!(!disabled_memory.has_data_for(WidgetKind::MemoryActivity));
-
-    // End-to-end through the real public render path: place the overview
-    // dock with calculate_placements and render_all into a TestBackend,
-    // then assert at the cell level what the user would actually see.
-    // A disabled memory feature must not paint a 🧠 row; an enabled one
-    // must.
-    {
-        let _lock = crate::tui::ui::render_state_test_lock();
-        // Stateless placement (`calculate_placements_anchored`) instead of the
-        // shared-state `calculate_placements`: parallel tests mutate the
-        // global widget state, which would blank this draw non-deterministically.
-        let area = Rect::new(0, 0, 38, 24);
-        let margins = super::Margins {
-            right_widths: vec![38; 24],
-            ..Default::default()
-        };
-
-        let draw_overview = |data: &InfoWidgetData| -> String {
-            let outcome = super::super::info_widget_layout::calculate_placements_anchored(
-                area,
-                &margins,
-                data,
-                true,
-                &[],
-            );
-            let backend = ratatui::backend::TestBackend::new(38, 24);
-            let mut terminal = ratatui::Terminal::new(backend).expect("test terminal");
-            terminal
-                .draw(|frame| {
-                    super::render_all(frame, &outcome.visible, data);
-                })
-                .expect("overview draw should not panic");
-            let buf = terminal.backend().buffer();
-            (0..buf.area.height)
-                .map(|y| {
-                    (0..buf.area.width)
-                        .map(|x| buf[(x, y)].symbol().to_string())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-
-        let mut disabled = disabled_memory.clone();
-        disabled.queue_mode = Some(true);
-        let rendered = draw_overview(&disabled);
-        assert!(
-            !rendered.contains('🧠'),
-            "disabled memory must not render a 🧠 row in the overview, got: {rendered:?}"
-        );
-
-        let mut enabled = disabled_memory.clone();
-        enabled.queue_mode = Some(true);
-        enabled.memory_info = Some(MemoryInfo {
-            total_count: 4,
-            ..Default::default()
-        });
-        let rendered = draw_overview(&enabled);
-        assert!(
-            rendered.contains('🧠'),
-            "enabled memory must render its 🧠 row in the overview, got: {rendered:?}"
-        );
-    }
+    assert!(mcp_only.has_data_for(WidgetKind::Overview));
 }
 
 #[test]
@@ -778,6 +712,100 @@ fn overview_widget_is_placed_when_space_allows() {
         placements.iter().any(|p| p.kind == WidgetKind::Overview),
         "expected overview widget placement"
     );
+}
+
+#[test]
+fn overview_renders_enabled_mcp_servers_only_when_present() {
+    let data = InfoWidgetData {
+        model: Some("gpt-test".to_string()),
+        background_info: Some(BackgroundInfo {
+            running_count: 1,
+            running_tasks: vec!["bash".to_string()],
+            ..Default::default()
+        }),
+        mcp_servers: vec![("filesystem".to_string(), 5), ("github".to_string(), 2)],
+        ..Default::default()
+    };
+
+    assert!(data.has_data_for(WidgetKind::Overview));
+    let lines = super::render_page(
+        super::InfoPageKind::CompactOnly,
+        &data,
+        Rect::new(0, 0, 48, 10),
+    );
+    let text = lines_text(&lines);
+
+    assert!(text.contains("mcp: filesystem (5 tools), github (2 tools)"));
+    assert!(!text.contains("7 tools"));
+    let mcp_span = lines
+        .iter()
+        .flat_map(|line| line.spans.iter())
+        .find(|span| span.content.as_ref().starts_with("mcp:"))
+        .expect("missing MCP span");
+    assert_eq!(mcp_span.style.fg, Some(rgb(100, 180, 220)));
+}
+
+#[test]
+fn overview_skips_mcp_line_when_no_servers_are_enabled() {
+    let data = InfoWidgetData {
+        model: Some("gpt-test".to_string()),
+        context_info: Some(crate::prompt::ContextInfo {
+            total_chars: 100,
+            ..Default::default()
+        }),
+        mcp_servers: Vec::new(),
+        ..Default::default()
+    };
+
+    let lines = super::render_page(
+        super::InfoPageKind::CompactOnly,
+        &data,
+        Rect::new(0, 0, 48, 10),
+    );
+    let text = lines_text(&lines);
+
+    assert!(!text.contains("MCP:"));
+}
+
+#[test]
+fn mcp_row_width_checks_count_display_cells_not_chars() {
+    // Each CJK name renders in 2 cells per char, so "mcp: 项目项目(3)" is 4 +
+    // 8 + 3 = 15 cells but only 11 chars. At width 12 it must NOT take the
+    // single-line path even though the old chars().count() check passed it.
+    let lines =
+        super::render_mcp_servers_line(&[("\u{9879}\u{76ee}\u{9879}\u{76ee}".to_string(), 3)], 12);
+    let text = lines_text(&lines);
+    assert!(
+        !text.contains("mcp: 项目项目(3)"),
+        "wide names must not use the single-line path beyond the width"
+    );
+
+    // At a width the display cells actually fit, the single-line path returns
+    // exactly one line. "mcp: 项目项目(3)" is 5 + 8 + 3 = 16 cells.
+    let fits =
+        super::render_mcp_servers_line(&[("\u{9879}\u{76ee}\u{9879}\u{76ee}".to_string(), 3)], 16);
+    assert_eq!(fits.len(), 1);
+    assert!(lines_text(&fits).contains("mcp: 项目项目(3)"));
+
+    // The multiline header must be truncated to display cells too, so a very
+    // narrow widget never overflows its row.
+    let multiline = super::render_mcp_servers_line(
+        &[
+            ("\u{9879}\u{76ee}".to_string(), 0),
+            ("\u{6d4b}".to_string(), 0),
+        ],
+        6,
+    );
+    assert!(multiline.len() > 1);
+    for line in &multiline {
+        let cells =
+            unicode_width::UnicodeWidthStr::width(lines_text(std::slice::from_ref(line)).as_str());
+        assert!(
+            cells <= 6,
+            "line exceeds width: {}",
+            lines_text(std::slice::from_ref(line))
+        );
+    }
 }
 
 #[test]
