@@ -779,6 +779,7 @@ pub(super) fn enqueue_soft_interrupt(
 /// is healthy, so a poisoned lock leaves the caller holding the original and
 /// free to persist it to disk instead of silently dropping it.
 fn enqueue_soft_interrupt_ref(
+    session_id: &str,
     queue: &SoftInterruptQueue,
     content: &str,
     images: &[(String, String)],
@@ -807,6 +808,13 @@ fn enqueue_soft_interrupt_ref(
         pending_before,
         pending.len()
     ));
+    drop(pending);
+    if matches!(
+        source,
+        SoftInterruptSource::User | SoftInterruptSource::JarvisUser
+    ) {
+        crate::wait_registry::notify_user_input(session_id);
+    }
     true
 }
 
@@ -1154,7 +1162,7 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
     sessions: &super::SessionAgents,
 ) -> QueueOutcome {
     if let Some(queue) = queues.read().await.get(session_id).cloned() {
-        if enqueue_soft_interrupt_ref(&queue, &content, &images, urgent, source) {
+        if enqueue_soft_interrupt_ref(session_id, &queue, &content, &images, urgent, source) {
             return QueueOutcome::Delivered;
         }
     } else {
@@ -1170,7 +1178,7 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
 
         if let Some(queue) = queue {
             register_session_interrupt_queue(queues, session_id, queue.clone()).await;
-            if enqueue_soft_interrupt_ref(&queue, &content, &images, urgent, source) {
+            if enqueue_soft_interrupt_ref(session_id, &queue, &content, &images, urgent, source) {
                 return QueueOutcome::Delivered;
             }
         }
@@ -1185,8 +1193,6 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
         return QueueOutcome::NotFound;
     }
 
-    // No live queue took the message (none registered, agent busy, or a
-    // poisoned queue lock): persist it so reconnect or headless resume finds it.
     match crate::soft_interrupt_store::append(
         session_id,
         SoftInterruptMessage {
@@ -1208,14 +1214,10 @@ pub(super) async fn queue_soft_interrupt_with_images_for_session(
     }
 }
 
-/// Whether a queued soft interrupt reached a live consumer or was merely
-/// persisted to disk for a session with no live agent.
+/// Whether a queued soft interrupt reached a live consumer or was only saved
+/// to disk for a session with no available live queue.
 pub(super) enum QueueOutcome {
-    /// The interrupt landed in a live queue (registered or agent-held).
     Delivered,
-    /// The interrupt was persisted to disk for a session with no live agent,
-    /// e.g. while the owning client is disconnected.
     PersistedOnly,
-    /// The session is unknown: nothing was queued or persisted.
     NotFound,
 }
