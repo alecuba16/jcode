@@ -246,12 +246,18 @@ fn long_draft_wraps_across_rows_fully_visible() {
             "every draft word must stay visible, missing {word:?}:\n{text}"
         );
     }
-    // Nothing needs truncating at this width, so no row may ellipsize:
-    // the whole draft is visible across its wrapped rows.
-    assert!(
-        !text.contains('…'),
-        "no row may ellipsize at this width\n{text}"
-    );
+    // Nothing in the option or draft rows needs truncating at this width,
+    // so none of them may ellipsize. The footer hint row is allowed to
+    // truncate with an ellipsis: it is fixed chrome, not answer content.
+    for row in &rows {
+        if row.contains("Enter sends") || row.contains("Esc dismisses") {
+            continue;
+        }
+        assert!(
+            !row.contains('…'),
+            "no content row may ellipsize at this width\n{row}"
+        );
+    }
 }
 
 /// Explicit newlines in the draft get their own rendered rows: the first
@@ -607,4 +613,26 @@ fn narrow_terminal_answer_rows_fit_or_ellipsize() {
             "unselected answer row wider than the terminal: {row:?}"
         );
     }
+}
+
+/// Leading spaces in the answer draft must survive wrapping: a pasted
+/// indented code block renders with its indentation, matching what Enter
+/// sends, instead of flattening to the left margin.
+#[test]
+fn wrap_preserves_leading_indentation() {
+    let draft = "    let answer = pasted_code();";
+    let rows = crate::tui::ui::inline_ui::wrap_decision_answer_draft(draft, 14);
+    assert!(
+        rows.first().is_some_and(|row| row.starts_with("    ")),
+        "first row must keep the paste's leading spaces: {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|row| unicode_width::UnicodeWidthStr::width(row.as_str()) <= 14),
+        "indentation must not push a row past the width budget: {rows:?}"
+    );
+    // A long unbroken word keeps hard-splitting within the budget.
+    let rows = crate::tui::ui::inline_ui::wrap_decision_answer_draft(&"x".repeat(80), 14);
+    assert!(rows.iter().all(|row| row.len() <= 14));
+    assert_eq!(rows.iter().map(|row| row.len()).sum::<usize>(), 80);
 }

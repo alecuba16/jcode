@@ -196,7 +196,6 @@ impl Drop for LiveGuard {
         self.live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
-
 struct ObservableAskUser {
     inner: Arc<dyn crate::tool::Tool>,
     counter: AskUserLiveCounter,

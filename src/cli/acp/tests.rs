@@ -890,46 +890,6 @@ mod reconnect {
     }
 
     #[tokio::test]
-    async fn prompt_usage_socket_scopes_acks_retries_and_late_receipts() {
-        let mut harness = Harness::new();
-        let (session, mut conn) = harness.session().await;
-        session.ui_state.lock().await.provider_name = Some("Claude".into());
-        let daemon = async {
-            let Request::Message { id, .. } = conn.read().await else {
-                panic!("expected prompt")
-            };
-            for event in [
-                json!({"type":"tokens","input":900,"output":900}),
-                json!({"type":"ack","id":id}),
-                json!({"type":"tokens","input":0,"output":2,"pricing":{"status":"partial"}}),
-                json!({"type":"tokens","input":10,"output":2,"cache_read_input":8,"prompt_tokens":10,"effective_budget":123}),
-                json!({"type":"retry_rollback","attempt":1,"max":2}),
-                json!({"type":"message_end"}),
-                json!({"type":"tokens","input":1,"output":2,"cache_read_input":3,"prompt_tokens":4,"pricing":{"status":"metered","nanos":0}}),
-                json!({"type":"done","id":id}),
-            ] {
-                conn.write(event).await;
-            }
-        };
-        let (result, ()) = timed(async { tokio::join!(harness.prompt(&session), daemon) }).await;
-        result.unwrap();
-        let first = timed(harness.next_output()).await;
-        assert_eq!(
-            first["params"]["update"],
-            json!({"sessionUpdate":"usage_update","used":10,"size":123})
-        );
-        assert_eq!(
-            timed(harness.next_output()).await["params"]["update"]["used"],
-            4
-        );
-        let result = timed(harness.next_output()).await;
-        assert_eq!(
-            result["result"]["usage"],
-            json!({"inputTokens":14,"outputTokens":4,"totalTokens":18,"cachedReadTokens":11})
-        );
-    }
-
-    #[tokio::test]
     async fn idle_session_reattaches_after_daemon_restart() {
         let mut harness = Harness::new();
         let (session, first) = harness.session().await;

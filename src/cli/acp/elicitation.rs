@@ -12,7 +12,33 @@ pub(super) type PendingResponse = Result<Value, (i64, String)>;
 /// for the client's response.
 type PendingRequestEntry = (String, oneshot::Sender<PendingResponse>);
 
-pub(super) type PendingRequestMap = Arc<Mutex<HashMap<Value, PendingRequestEntry>>>;
+/// Cancel epochs per session, bumped by every `cancel_pending_requests` call.
+/// Shares the `pending_requests` mutex so the epoch check in
+/// `write_request_for_epoch` and the cancel scan cannot interleave.
+#[derive(Default)]
+pub(super) struct PendingRequests {
+    requests: HashMap<Value, PendingRequestEntry>,
+    cancelled_epochs: HashMap<String, u64>,
+    next_epoch: u64,
+}
+
+impl PendingRequests {
+    /// Epoch a new request for `session_id` would register under.
+    fn epoch(&self, session_id: &str) -> u64 {
+        self.cancelled_epochs.get(session_id).copied().unwrap_or(0)
+    }
+
+    /// Mark the session cancelled; later registrations under an older epoch
+    /// are refused while a fresh epoch value is handed out.
+    fn bump_epoch(&mut self, session_id: &str) -> u64 {
+        self.next_epoch += 1;
+        let epoch = self.next_epoch;
+        self.cancelled_epochs.insert(session_id.to_string(), epoch);
+        epoch
+    }
+}
+
+pub(super) type PendingRequestMap = Arc<Mutex<PendingRequests>>;
 
 /// The `clientCapabilities.elicitation.form` flag from an `initialize`
 /// payload: ACP v1 requires `form` to be present and non-null. ACP v2
@@ -63,11 +89,24 @@ impl JsonRpcMessage {
     }
 }
 
+/// Schema value for one option: the plain label, or `label (n)` when an
+/// earlier option already used that label, so each oneOf branch is unique
+/// and a client can submit either of two identically labelled choices.
+fn disambiguated_label(option: &crate::protocol::DecisionOption, occurrence: usize) -> String {
+    if occurrence == 1 {
+        option.label.clone()
+    } else {
+        format!("{} ({})", option.label, occurrence)
+    }
+}
+
 /// Map a client's elicitation reply onto the daemon's decision choice.
-/// `question_0` selects an offered option; `question_0_custom` carries a
-/// free-form answer and wins over the listed choice, so a client that
-/// fills both rows still delivers its written text; anything else
-/// degrades to dismissed so the daemon's ask_user wait always completes.
+/// `question_0` selects an offered option, matching either the plain label
+/// or its `label (n)` disambiguation when options share a label;
+/// `question_0_custom` carries a free-form answer and wins over the listed
+/// choice, so a client that fills both rows still delivers its written
+/// text; anything else degrades to dismissed so the daemon's ask_user wait
+/// always completes.
 fn choice_from_elicitation(
     result: &Value,
     options: &[crate::protocol::DecisionOption],
@@ -81,21 +120,38 @@ fn choice_from_elicitation(
     if let Some(custom) = custom {
         return crate::protocol::DecisionChoice::Text { text: custom };
     }
-    let answer = content
+    let Some(answer) = content
         .and_then(|content| content.get("question_0"))
-        .and_then(Value::as_str);
-    if let Some(answer) = answer
-        && let Some(index) = options.iter().position(|option| option.label == answer)
-    {
-        return crate::protocol::DecisionChoice::Option {
+        .and_then(Value::as_str)
+    else {
+        return crate::protocol::DecisionChoice::Dismissed;
+    };
+    let mut label_counts: HashMap<&str, usize> = HashMap::new();
+    let occurrences: Vec<usize> = options
+        .iter()
+        .map(|option| {
+            let occurrence = label_counts.entry(option.label.as_str()).or_insert(0);
+            *occurrence += 1;
+            *occurrence
+        })
+        .collect();
+    match options
+        .iter()
+        .zip(&occurrences)
+        .position(|(option, occurrence)| {
+            option.label == answer || disambiguated_label(option, *occurrence) == answer
+        }) {
+        // Duplicate labels reached the client as "label (n)"; a suffixed
+        // answer maps back to the n-th option with that label.
+        Some(index) => crate::protocol::DecisionChoice::Option {
             index: index as u32 + 1,
-        };
-    }
-    match answer {
-        Some(answer) if !answer.is_empty() => crate::protocol::DecisionChoice::Text {
-            text: answer.to_string(),
         },
-        _ => crate::protocol::DecisionChoice::Dismissed,
+        None => match answer.is_empty() {
+            true => crate::protocol::DecisionChoice::Dismissed,
+            false => crate::protocol::DecisionChoice::Text {
+                text: answer.to_string(),
+            },
+        },
     }
 }
 
@@ -109,8 +165,10 @@ impl AcpRuntime {
     /// loop keeps reading daemon events (a decision timeout or turn end must
     /// not wait on the client), and turn teardown cancels the pending
     /// elicitation via `cancel_pending_requests`, which answers the daemon
-    /// decision as dismissed so the turn never hangs.
-    pub(super) fn spawn_decision_forwarding(
+    /// decision as dismissed so the turn never hangs. The epoch read before
+    /// the spawn lets `cancel_pending_requests` also retire a spawned waiter
+    /// that has not registered yet.
+    pub(super) async fn spawn_decision_forwarding(
         &self,
         session: Arc<DaemonSession>,
         request_id: String,
@@ -118,10 +176,18 @@ impl AcpRuntime {
         tool_call_id: String,
         options: Vec<crate::protocol::DecisionOption>,
     ) {
+        let epoch = self.session_cancel_epoch(&session.session_id).await;
         let runtime = self.clone();
         tokio::spawn(async move {
             if let Err(err) = runtime
-                .handle_decision_request(&session, request_id, question, tool_call_id, options)
+                .handle_decision_request(
+                    &session,
+                    request_id,
+                    question,
+                    tool_call_id,
+                    options,
+                    epoch,
+                )
                 .await
             {
                 crate::logging::warn(&format!(
@@ -142,6 +208,7 @@ impl AcpRuntime {
         question: String,
         tool_call_id: String,
         options: Vec<crate::protocol::DecisionOption>,
+        epoch: u64,
     ) -> Result<()> {
         if !self.elicitation_form() {
             self.send_decision_response(
@@ -156,19 +223,22 @@ impl AcpRuntime {
         // Paired question-tool form: a choice field and a sibling text field
         // whose name starts with the choice name, the pattern clients
         // recognize as their native question card with a free-form row.
-        let mut one_of: Vec<Value> = options
-            .iter()
-            .map(|option| {
-                let mut entry = json!({
-                    "const": option.label,
-                    "title": option.label,
-                });
-                if let Some(detail) = &option.detail {
-                    entry["description"] = json!(detail);
-                }
-                entry
-            })
-            .collect();
+        // Options that share a label get `label (n)` consts so every branch
+        // is unique and submittable.
+        let mut label_counts: HashMap<&str, usize> = HashMap::new();
+        let mut one_of: Vec<Value> = Vec::with_capacity(options.len() + 1);
+        for option in &options {
+            let occurrence = label_counts.entry(option.label.as_str()).or_insert(0);
+            *occurrence += 1;
+            let mut entry = json!({
+                "const": disambiguated_label(&option, *occurrence),
+                "title": option.label,
+            });
+            if let Some(detail) = &option.detail {
+                entry["description"] = json!(detail);
+            }
+            one_of.push(entry);
+        }
         // A spec-following client must be able to select a custom answer in
         // `question_0`; the "Other" const is that path, paired with the
         // `question_0_custom` free-form row below.
@@ -198,7 +268,7 @@ impl AcpRuntime {
             },
         });
         let response = match self
-            .write_request("elicitation/create", params, &session.session_id)
+            .write_request_for_epoch("elicitation/create", params, &session.session_id, epoch)
             .await
         {
             Ok(receiver) => receiver,
@@ -266,7 +336,7 @@ impl AcpRuntime {
         let Some(response) = message.response() else {
             return false;
         };
-        let sender = self.pending_requests.lock().await.remove(id);
+        let sender = self.pending_requests.lock().await.requests.remove(id);
         let Some((_, sender)) = sender else {
             // A late answer to a request we already cancelled: consumed
             // silently, no error to the client. Ids we never issued stay a
@@ -283,19 +353,30 @@ impl AcpRuntime {
     }
 
     /// Send a JSON-RPC request and register the oneshot that receives its
-    /// response. Dropping the receiver cancels the pending entry.
-    pub(super) async fn write_request(
+    /// response. Dropping the receiver cancels the pending entry. A decision
+    /// forwarded for `epoch` (captured when its task was spawned) is refused
+    /// when the session was cancelled after that spawn, so the question is
+    /// answered dismissed instead of appearing after the session or turn
+    /// ended. Registration and the epoch check share the pending map's mutex,
+    /// closing the race against a concurrent `cancel_pending_requests`.
+    pub(super) async fn write_request_for_epoch(
         &self,
         method: &str,
         params: Value,
         session_id: &str,
+        epoch: u64,
     ) -> Result<oneshot::Receiver<PendingResponse>> {
         let id = Value::from(self.next_request_id.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
-        self.pending_requests
-            .lock()
-            .await
-            .insert(id.clone(), (session_id.to_string(), tx));
+        {
+            let mut pending = self.pending_requests.lock().await;
+            if pending.epoch(session_id) != epoch {
+                anyhow::bail!("session {session_id} was cancelled before the request was sent");
+            }
+            pending
+                .requests
+                .insert(id.clone(), (session_id.to_string(), tx));
+        }
 
         self.write_value(json!({
             "jsonrpc": "2.0",
@@ -307,18 +388,28 @@ impl AcpRuntime {
         Ok(rx)
     }
 
+    /// Current cancel epoch for `session_id`; a decision task spawned now
+    /// captures this value and is refused if it changes before registration.
+    pub(super) async fn session_cancel_epoch(&self, session_id: &str) -> u64 {
+        self.pending_requests.lock().await.epoch(session_id)
+    }
+
     /// Cancel the session's pending outbound requests so each waiter can
     /// answer its daemon decision; used on session/cancel, session/close and
     /// turn teardown so a client that never replies cannot hang the turn.
     /// Each cancellation is announced with `$/cancel_request` so the client
-    /// can dismiss its elicitation UI.
+    /// can dismiss its elicitation UI. Bumping the session's cancel epoch
+    /// first retires decision tasks spawned before this cancel but not yet
+    /// registered, so their questions never appear after the session or turn
+    /// ended.
     pub(super) async fn cancel_pending_requests(&self, session_id: &str) {
         const JSONRPC_REQUEST_CANCELLED_BY_TURN: i64 = -32800;
         // Retain other sessions' entries: only the target session's
         // elicitations are cancelled, each to its own waiter.
         let mut cancelled: Vec<(Value, oneshot::Sender<PendingResponse>)> = Vec::new();
         let mut pending = self.pending_requests.lock().await;
-        pending.retain(|id, (pending_session, sender)| {
+        pending.bump_epoch(session_id);
+        pending.requests.retain(|id, (pending_session, sender)| {
             if pending_session == session_id {
                 cancelled.push((id.clone(), std::mem::replace(sender, oneshot::channel().0)));
                 false

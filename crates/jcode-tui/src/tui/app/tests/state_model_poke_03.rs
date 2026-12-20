@@ -1143,6 +1143,7 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
         while bus_rx.try_recv().is_ok() {}
 
         let _guard = rt.enter();
+        let expected_session = app.session.id.clone();
         app.start_openai_compatible_post_login_activation(
             "cerebras".to_string(),
             "Cerebras".to_string(),
@@ -1160,7 +1161,8 @@ fn test_tui_openai_compatible_local_refresh_failure_is_pending_not_final_failure
                         )
                     }
                     Ok(Ok(crate::bus::BusEvent::UiActivity(activity)))
-                        if activity.message.contains("Model Discovery Still Updating") =>
+                        if activity.session_id.as_deref() == Some(expected_session.as_str())
+                            && activity.message.contains("Model Discovery Still Updating") =>
                     {
                         break activity;
                     }

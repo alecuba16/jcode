@@ -424,10 +424,10 @@ fn draw_input_locked_for_decision(
     None
 }
 
-/// Hint text rendered on the composer's own hint row (right side), mirrored
-/// by the queue preview when messages are pending: returns None while the
-/// ask_user chooser owns input, since the locked composer shows no hint row
-/// and the queue preview then takes its own row above the input.
+/// Hint text rendered on the composer's own hint row (right side). Returns
+/// None while the ask_user chooser owns input, since the locked composer
+/// shows no hint row, and the Ctrl/Cmd+Enter queue hint lives on the last
+/// composer row instead (`composer_inline_queue_hint`).
 pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'static str, Color)> {
     if app.pending_decision().is_some() {
         return None;
@@ -438,10 +438,10 @@ pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'stat
     if let Some(hint) = app.login_input_hint() {
         return Some((hint, accent_color()));
     }
-    let input_text = app.input();
     if command_suggestions_active(app, &app.command_suggestions()) {
         return None;
     }
+    let input_text = app.input();
     let mode = composer_mode(input_text, app.is_remote_mode());
     if let Some(hint) = shell_mode_hint(mode) {
         return Some((hint, shell_mode_color()));
@@ -449,14 +449,9 @@ pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'stat
     if app.next_prompt_new_session_armed() {
         return Some(("  ↗ Next prompt opens a new session", rgb(120, 200, 255)));
     }
-    if app.is_processing() && !input_text.is_empty() {
-        let hint = if app.queue_mode() {
-            "  Ctrl/Cmd+Enter to send now"
-        } else {
-            "  Ctrl/Cmd+Enter to queue"
-        };
-        return Some((hint, dim_color()));
-    }
+    // The Ctrl/Cmd+Enter queue hint is not a hint row: it renders inline on
+    // the composer's last row via `composer_inline_queue_hint` so a queued
+    // message never displaces the typed text.
     None
 }
 
@@ -498,12 +493,6 @@ pub(in super::super) fn draw_input(
 
     let input_text = app.input();
     let cursor_pos = app.cursor_pos();
-
-    let mode = composer_mode(input_text, app.is_remote_mode());
-    // Command suggestions render later as an overlay pass
-    // (`draw_command_suggestions_overlay`), never inline: they must not shift
-    // the input rows or anything below them.
-    let has_suggestions = command_suggestions_active(app, &app.command_suggestions());
 
     let (prompt_char, caret_color) = input_prompt(app);
     let num_str = format!("{}", next_prompt);
@@ -548,43 +537,10 @@ pub(in super::super) fn draw_input(
         let line = voice_waveform_line(preview, area.width as usize);
         hint_line = Some(line.spans.iter().map(|s| s.content.as_ref()).collect());
         lines.push(line);
-    } else if let Some(hint) = app.login_input_hint() {
+    } else if let Some((hint, color)) = composer_text_hint(app) {
         hint_shown = true;
-        hint_line = Some(hint.to_string());
-        lines.push(Line::from(Span::styled(
-            hint,
-            Style::default().fg(accent_color()),
-        )));
-    } else if has_suggestions {
-        // Overlay pass owns the palette rows; no inline hint line competes
-        // with it.
-    } else if let Some(shell_hint) = shell_mode_hint(mode) {
-        hint_shown = true;
-        hint_line = Some(shell_hint.trim().to_string());
-        lines.push(Line::from(Span::styled(
-            shell_hint,
-            Style::default().fg(shell_mode_color()),
-        )));
-    } else if app.next_prompt_new_session_armed() {
-        hint_shown = true;
-        let hint = "  ↗ Next prompt opens a new session";
         hint_line = Some(hint.trim().to_string());
-        lines.push(Line::from(Span::styled(
-            hint,
-            Style::default().fg(rgb(120, 200, 255)),
-        )));
-    } else if app.is_processing() && !input_text.is_empty() {
-        hint_shown = true;
-        let hint = if app.queue_mode() {
-            "  Ctrl/Cmd+Enter to send now"
-        } else {
-            "  Ctrl/Cmd+Enter to queue"
-        };
-        hint_line = Some(hint.trim().to_string());
-        lines.push(Line::from(Span::styled(
-            hint,
-            Style::default().fg(dim_color()),
-        )));
+        lines.push(Line::from(Span::styled(hint, Style::default().fg(color))));
     }
 
     if let Some(capture) = debug_capture {

@@ -165,8 +165,7 @@ class Isolation(unittest.TestCase):
             with self.subTest(cloud=cloud):
                 fixture = Mock(sid="moved-session")
                 bar = self.CLOUD_BAR if cloud else ".../local-repo  main"
-                fixture.frame.return_value = flood + bar
-                fixture.state.return_value = {"remote": True, "remote_session_id": fixture.sid}
+                fixture.frame.return_value = flood + bar                fixture.state.return_value = {"remote": True, "remote_session_id": fixture.sid}
                 with patch("cloud_acceptance_tui.wait_for",
                           side_effect=lambda predicate, _: self.assertTrue(predicate())):
                     acceptance.CloudTUI.wait_attachment(fixture, cloud=cloud)
@@ -178,8 +177,7 @@ class Isolation(unittest.TestCase):
         # while waiting for the SSH client), the wait must keep polling even
         # though the transcript is flooded and the state answers.
         fixture = Mock(sid="moved-session")
-        fixture.frame.return_value = ("Auto-poke 9/10: retry\n" * 40) + ".../local-repo  main"
-        fixture.state.return_value = {"remote": True, "remote_session_id": fixture.sid}
+        fixture.frame.return_value = ("Auto-poke 9/10: retry\n" * 40) + ".../local-repo  main"        fixture.state.return_value = {"remote": True, "remote_session_id": fixture.sid}
         result = {}
 
         def poll(predicate, description):
@@ -190,7 +188,6 @@ class Isolation(unittest.TestCase):
         with patch("cloud_acceptance_tui.wait_for", side_effect=poll):
             acceptance.CloudTUI.wait_attachment(fixture, cloud=True)
         self.assertIs(result["ready"], False, "outgoing bar must not count as attached")
-
     def test_cloud_continuation_waits_for_new_client_before_idle(self):
         from unittest.mock import Mock, call
 

@@ -308,8 +308,7 @@ LogLevel VERBOSE
             # the `☁ <host>` prefix renders only when the client itself is
             # the SSH-attached one, which in this harness is exclusively the
             # cloud client.
-            if ("\u2601 cloud-acceptance" in frame) != cloud:
-                return False
+            if ("\u2601 cloud-acceptance" in frame) != cloud:                return False
             state = self.state()
             return state.get("remote_session_id") == self.sid
         wait_for(attached, "cloud TUI reattachment" if cloud else "local TUI reattachment")

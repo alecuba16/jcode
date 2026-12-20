@@ -1066,10 +1066,6 @@ async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_b
     .iter()
     .map(|k| (k.to_string(), jcode_env::var(k).ok()))
     .collect();
-    // Restore-on-drop: a failed assertion or panic inside the test must not
-    // leave the scrubbed provider env missing, which would change later
-    // tests' settings.
-    let _restore = SavedEnvRestore(saved);
     // Dev shells can export OpenAI-compatible profile keys; save and clear
     // them all so auto detection sees no direct credentials here.
     let compat_key_envs: Vec<String> = provider_catalog::openai_compatible_profiles()
@@ -1080,6 +1076,12 @@ async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_b
         .iter()
         .map(|k| (k.clone(), jcode_env::var(k).ok()))
         .collect();
+    // Restore-on-drop: a failed assertion or panic inside the test must not
+    // leave the scrubbed provider env missing, which would change later
+    // tests' settings. The guard also covers the OpenAI-compatible profile
+    // key envs cleared below.
+    let _restore = SavedEnvRestore(saved);
+    let _compat_restore = SavedEnvRestore(saved_compat_keys);
 
     crate::env::set_var("JCODE_HOME", dir.path());
     crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
@@ -1198,14 +1200,6 @@ async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_b
         "{message}"
     );
     assert!(!message.contains("validation"));
-
-    for (key, value) in saved {
-        if let Some(value) = value {
-            crate::env::set_var(&key, value);
-        } else {
-            crate::env::remove_var(&key);
-        }
-    }
 
     crate::config::invalidate_config_cache();
 }

@@ -383,7 +383,6 @@ impl Config {
         ));
         Ok(())
     }
-
     /// Update the persisted decision-chooser preference.
     pub fn set_decisions_enabled(enabled: bool) -> anyhow::Result<()> {
         let mut cfg = Self::load_for_update()?;

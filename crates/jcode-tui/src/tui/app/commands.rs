@@ -3649,7 +3649,6 @@ pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
     if handle_theme_command(app, trimmed) {
         return true;
     }
-
     if handle_display_settings_command(app, trimmed) {
         return true;
     }
