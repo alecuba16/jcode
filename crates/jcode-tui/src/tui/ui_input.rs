@@ -560,7 +560,7 @@ pub(super) fn draw_queued_aligned(
     };
     let extra = (beside && pending_count > 1)
         .then(|| format!(" +{}", pending_count - 1))
-        .unwrap_or_default();
+        .unwrap_or_else(String::new);
     let first = if beside { 0 } else { pending_count - visible };
     for (index, (msg_type, msg)) in items.into_iter().enumerate().skip(first).take(visible) {
         let row = (index - first) as u16;
