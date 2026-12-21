@@ -249,9 +249,7 @@ fn reset_colors(app: &mut App, role_key: Option<&str>) {
 fn persist(
     mutate: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
 ) -> anyhow::Result<()> {
-    let mut config = crate::config::Config::load_for_update()?;
-    mutate(&mut config.display.colors);
-    config.save()?;
+    crate::config::Config::update_display_colors(mutate)?;
     // Reinstall only the `[display.colors]` palette overrides on top of the
     // active theme. apply_configured_palette() would reload the theme named by
     // JCODE_THEME/config (e.g. light) and clobber a runtime `/theme dark`,
