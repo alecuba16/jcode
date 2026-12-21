@@ -42,7 +42,8 @@ pub use jcode_provider_openrouter::{
 use jcode_provider_openrouter::{
     KIMI_FALLBACK_PROVIDERS, ModelCatalogRefreshState, ModelsCache, ParsedProvider, PinSource,
     ProviderPin, current_unix_secs, known_providers, load_endpoints_disk_cache, parse_model_spec,
-    save_disk_cache_with_source_for_namespace_with_headers, save_endpoints_disk_cache,
+    save_disk_cache_with_source, save_disk_cache_with_source_for_namespace_with_headers,
+    save_endpoints_disk_cache,
 };
 use models_catalog_parse::parse_openai_compatible_models_response;
 use reqwest::Client;
@@ -822,6 +823,7 @@ pub fn maybe_schedule_standard_openrouter_catalog_refresh(context: &'static str)
             jcode_provider_core::shared_http_client(),
             api_base,
             auth,
+
             resolved_global_http_header_overrides_or_log(
                 &jcode_base::config::config().provider,
                 "openrouter",
@@ -2270,6 +2272,7 @@ impl OpenRouterProvider {
             provider_pin: Arc::new(Mutex::new(None)),
             endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
             endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
+
             http_header_overrides: resolved_profile_http_header_overrides(
                 &jcode_base::config::config().provider,
                 None,
@@ -2410,6 +2413,7 @@ impl OpenRouterProvider {
             provider_pin: Arc::new(Mutex::new(None)),
             endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
             endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
+
             http_header_overrides: resolved_profile_http_header_overrides(
                 &jcode_base::config::config().provider,
                 None,

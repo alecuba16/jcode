@@ -670,7 +670,7 @@ pub struct NamedProviderModelConfig {
     pub reasoning_effort: Option<String>,
     /// Human-friendly display name shown in the `/model` picker instead of the
     /// raw model id. Mirrors opencode's per-model `name` field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "name", skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(
         default,

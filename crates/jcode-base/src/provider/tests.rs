@@ -170,6 +170,7 @@ fn save_test_openrouter_model_cache(namespace: &str, source_api_base: &str, mode
     let cache = jcode_provider_openrouter::DiskCache {
         cached_at: jcode_provider_openrouter::current_unix_secs().expect("current unix time"),
         source_api_base: Some(source_api_base.to_string()),
+        source_headers_fingerprint: None,
         models: model_ids
             .iter()
             .map(|id| jcode_provider_openrouter::ModelInfo {
@@ -236,6 +237,9 @@ fn test_multi_provider_with_openai() -> MultiProvider {
         catalog_scope: next_catalog_scope(),
         routes_memo: std::sync::Mutex::new(None),
         post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        cursor_acp: RwLock::new(None),
+        active_external: RwLock::new(None),
+        working_dir: RwLock::new(None),
     }
 }
 
@@ -1044,6 +1048,9 @@ fn test_multi_provider_with_cursor() -> MultiProvider {
         catalog_scope: next_catalog_scope(),
         routes_memo: std::sync::Mutex::new(None),
         post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        cursor_acp: RwLock::new(None),
+        active_external: RwLock::new(None),
+        working_dir: RwLock::new(None),
     }
 }
 
@@ -1227,10 +1234,9 @@ include!("tests/catalog_subscription.rs");
 include!("tests/model_names.rs");
 
 mod route_identity;
-/// A runtime image-input rejection must flip `supports_image_input` to false
-/// even when the underlying runtime advertises image support, and a model
-/// switch must clear the override.
-#[test]
+// MultiProvider delegation for the display-only effective effort. The stub
+// mimics an OpenAI-compatible runtime where switching is off but extra_body
+// injects a fixed effort: reasoning_effort() is None, effective is set.
 struct SplitEffortStubProvider {
     name: &'static str,
     switchable: Option<&'static str>,
@@ -1307,6 +1313,10 @@ fn multi_provider_with_cursor_acp_stub(stub: Arc<dyn Provider>) -> MultiProvider
 }
 
 include!("tests/cursor_acp_external_tests.rs");
+/// A runtime image-input rejection must flip `supports_image_input` to false
+/// even when the underlying runtime advertises image support, and a model
+/// switch must clear the override.
+#[test]
 fn recorded_rejection_overrides_supports_image_input() {
     use jcode_provider_core::provider_key;
 
