@@ -19,6 +19,8 @@ pub(super) struct RestoredReloadInput {
     pub file_chips: Vec<std::path::PathBuf>,
     pub pending_images: Vec<(String, String)>,
     pub submit_on_restore: bool,
+    // None distinguishes legacy snapshots which mixed sent and unsent input.
+    pub hosted_drafts: Option<Vec<hosted_input::Draft>>,
     pub queued_messages: Vec<String>,
     pub queued_images: Vec<(String, String)>,
     pub queued_commands: Vec<String>,
@@ -505,6 +507,12 @@ impl App {
                 file_chips,
                 pending_images,
                 submit_on_restore,
+                hosted_drafts: value.get("hosted_drafts").and_then(|drafts| {
+                    let mut drafts: Vec<hosted_input::Draft> =
+                        serde::Deserialize::deserialize(drafts).ok()?;
+                    drafts.retain(|d| d.session == session_id);
+                    Some(drafts)
+                }),
                 queued_messages,
                 queued_images: match value.get("queued_images") {
                     None => Vec::new(),
