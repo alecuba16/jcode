@@ -230,7 +230,7 @@ impl Tool for AgentGrepTool {
     }
 
     fn description(&self) -> &str {
-        "Search code and file names. Prefer this tool over shell commands and other search tools. \
+        "Search code and files. Prefer this tool over shell commands. \
          Defaults to grep mode."
     }
 

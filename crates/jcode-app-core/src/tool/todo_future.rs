@@ -4,7 +4,7 @@ use crate::todo::directions::{MAX_EXPANSIONS, WORK_BALANCE, key};
 use crate::todo::{ConfidenceState, FutureDirection, is_incomplete_todo, todo_status_is_completed};
 use std::collections::HashSet;
 
-pub(super) const GUIDANCE: &str = "Required when completing the last todo. List concrete next steps against the original request ([] if none). Requested, necessary and related items automatically become pending todos. Use related only for authorized work that directly advances the request. Optional stays a note.";
+pub(super) const GUIDANCE: &str = "Required when completing the last todo. List concrete next steps ([] if none). Requested, necessary and related items become pending todos. Use related only for authorized work. Optional stays a note.";
 
 pub(super) fn review(
     previous: &[TodoItem],

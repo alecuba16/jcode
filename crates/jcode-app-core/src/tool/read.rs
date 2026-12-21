@@ -122,7 +122,7 @@ impl Tool for ReadTool {
     }
 
     fn description(&self) -> &str {
-        "Read a file. Supports text files, image files, videos (up to 16 MiB on supported models), and PDFs."
+        "Read a file: text, image, video (up to 16 MiB on supported models), and PDF files."
     }
 
     fn parameters_schema(&self) -> Value {

@@ -41,11 +41,7 @@ impl Tool for FoldExpandTool {
     }
 
     fn description(&self) -> &str {
-        "Return the original tool output behind a fold ref. When jcode folds a \
-         large tool result, the stored text ends with a line like \
-         '[folded <ref_id> (original N bytes). Use the fold_expand tool with ref \
-         <ref_id> to recover the full output.]'; pass that ref_id here to read \
-         the original content back (capped at 512 KiB)."
+        "Recover the original output behind a fold ref, e.g. '[folded <ref_id>...]'."
     }
 
     fn parameters_schema(&self) -> Value {

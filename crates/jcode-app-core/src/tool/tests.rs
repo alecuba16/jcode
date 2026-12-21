@@ -681,22 +681,19 @@ async fn tool_parameter_descriptions_stay_under_token_cap() {
     // killing the harness bridge by hand strands the calling session.
     // The todo pause fields carry the rules for when an agent may stop
     // working, which live on the fields because the tool description is one
-    // sentence. Each is stated once (on add), not per route.
+    // sentence, each stated once (on add), not per route. future_work
+    // likewise states the completion-gate contract, which the gate retry
+    // message sends verbatim, so it cannot shrink.
     // macos_computer_use action/element document its live-machine safety surface.
     const EXEMPT: &[(&str, &str)] = &[
-        (
-            "todo",
-            "$.properties.goals.items.properties.feedback_loop_relevance",
-        ),
-        (
-            "todo",
-            "$.properties.add.items.properties.requires_user_auth",
-        ),
+        ("todo", "$.properties.goals.items.properties.feedback_loop_relevance"),
+        ("todo", "$.properties.add.items.properties.requires_user_auth"),
         (
             "todo",
             "$.properties.goals.items.properties.cannot_complete",
         ),
         ("todo", "$.properties.phases"),
+        ("todo", "$.properties.future_work"),
         ("applet", "$.properties.placement"),
         ("desktop_selfdev", "$.properties.action"),
         // macos_computer_use must enumerate its common actions inline: the
