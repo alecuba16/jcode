@@ -353,6 +353,7 @@ impl Provider for OpenRouterProvider {
                 provider_pin,
                 model_for_stream,
                 responses_api,
+                capability_scope_key,
                 destination,
             )
             .await;
@@ -1008,6 +1009,7 @@ impl OpenRouterProvider {
                 provider_pin,
                 model,
                 false,
+                capability_scope_key,
                 destination,
             )
             .await;
