@@ -687,12 +687,12 @@ pub(super) fn model_suggestion_lines(
             "↑↓ choose · Enter select · Esc cancel"
         };
         // The union hint overflows the palette row: drop the tail after the
-        // Ctrl+O segment so target, invitation, favorites and Filter/navigation
-        // all fit at 120 columns (the full hint survives on the boxed picker).
+        // Ctrl+O segment so target, invitation, favorites and navigation fit.
         let mut hint_text = hint.unwrap_or_default().trim().to_string();
         hint_text.truncate(hint_text.find(" · Alt+M").unwrap_or(hint_text.len()));
         let tail_budget = max_width.saturating_sub(display_width(&hint_text));
-        let line = format!("{hint_text}{}", truncate_display(&format!("{filter}{navigation}"), tail_budget));
+        let tail = truncate_display(&format!("{filter}{navigation}"), tail_budget);
+        let line = format!("{hint_text}{tail}");
         lines.push(Line::from(Span::styled(
             truncate_display(&line, max_width),
             dim,

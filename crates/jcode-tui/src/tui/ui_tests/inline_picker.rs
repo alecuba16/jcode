@@ -422,13 +422,8 @@ name = "Other Label"
         !text.contains("Other Label"),
         "another provider's label must not leak onto the row:\n{text}"
     );
-    state
-        .inline_interactive_state
-        .as_mut()
-        .unwrap()
-        .entries[0]
-        .options[0]
-        .provider = "unrelated-gw".to_string();
+    state.inline_interactive_state.as_mut().unwrap().entries[0].options[0].provider =
+        "unrelated-gw".to_string();
     let lines = render_inline_picker(&state, 80, 12);
     let text = lines.join("\n");
     assert!(

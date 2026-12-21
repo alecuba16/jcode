@@ -686,8 +686,14 @@ async fn tool_parameter_descriptions_stay_under_token_cap() {
     // message sends verbatim, so it cannot shrink.
     // macos_computer_use action/element document its live-machine safety surface.
     const EXEMPT: &[(&str, &str)] = &[
-        ("todo", "$.properties.goals.items.properties.feedback_loop_relevance"),
-        ("todo", "$.properties.add.items.properties.requires_user_auth"),
+        (
+            "todo",
+            "$.properties.goals.items.properties.feedback_loop_relevance",
+        ),
+        (
+            "todo",
+            "$.properties.add.items.properties.requires_user_auth",
+        ),
         (
             "todo",
             "$.properties.goals.items.properties.cannot_complete",
