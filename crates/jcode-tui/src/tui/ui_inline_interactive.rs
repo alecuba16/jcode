@@ -250,10 +250,10 @@ fn model_picker_top_hint(
             .iter()
             .any(|entry| matches!(entry.action, crate::tui::PickerAction::Model));
     if is_runtime_model_picker {
-        Some(
-            " keys: type high or effort:all · Ctrl+O set default · Ctrl+N favorite · Ctrl+T cycle target · Alt+M mark memory model · Shift+Tab switch active model to next favorite"
-                .to_string(),
-        )
+        Some(format!(
+            " Ctrl+T target: {} · type high or effort:all · Ctrl+N favorite · Ctrl+O set default · Alt+M mark memory model · Shift+Tab switch active model to next favorite",
+            target.label(),
+        ))
     } else {
         None
     }
@@ -476,11 +476,13 @@ fn fuzzy_match_positions(pattern: &str, text: &str) -> Vec<usize> {
 
 /// Compact, borderless model choices for the command-suggestion surface.
 /// Uses the existing picker state so filtering, routes and hotkeys are unchanged.
+/// `reserve_hint_row` false drops the advisory hint when only one row fits.
 pub(super) fn model_suggestion_lines(
     picker: &crate::tui::InlineInteractiveState,
     available_rows: usize,
     max_width: usize,
     target: crate::tui::ModelPickerTarget,
+    reserve_hint_row: bool,
 ) -> Vec<Line<'static>> {
     if available_rows == 0 {
         return Vec::new();
@@ -503,10 +505,9 @@ pub(super) fn model_suggestion_lines(
     let selected_entry = &picker.entries[picker.filtered[selected]];
     let notice = selected_route_notice_text(picker, selected_entry.active_option());
     let hint = model_picker_top_hint(picker, target);
-    // UI chrome must never wrap, and the hint row is the only in-picker place
-    // the Ctrl+T target is named on this surface: always reserve it, shrink
-    // the visible rows instead.
-    let hint_rows = usize::from(hint.is_some());
+    // Chrome must never wrap; the hint row is the only in-picker place the
+    // Ctrl+T target is named here, so reserve it and shrink visible rows.
+    let hint_rows = usize::from(hint.is_some() && (reserve_hint_row || available_rows > 1));
     let notice_rows = usize::from(notice.is_some() && available_rows > hint_rows + 1);
     const MODEL_SUGGESTION_VISIBLE_LIMIT: usize = 16;
     let limit = if matches!(selected_entry.action, crate::tui::PickerAction::Model) {
@@ -675,8 +676,6 @@ pub(super) fn model_suggestion_lines(
         )));
     }
     if hint_rows > 0 {
-        // The Ctrl+T target label leads the hint line so it stays fully
-        // visible after the width truncation; navigation text trails it.
         let filter = if !picker.preview && !picker.filter.is_empty() {
             format!(" · Filter: {} · ", picker.filter)
         } else {
@@ -687,12 +686,13 @@ pub(super) fn model_suggestion_lines(
         } else {
             "↑↓ choose · Enter select · Esc cancel"
         };
-        let line = format!(
-            "{}{}{}",
-            hint.unwrap_or_default().trim(),
-            filter,
-            navigation
-        );
+        // The union hint overflows the palette row: drop the tail after the
+        // Ctrl+O segment so target, invitation, favorites and Filter/navigation
+        // all fit at 120 columns (the full hint survives on the boxed picker).
+        let mut hint_text = hint.unwrap_or_default().trim().to_string();
+        hint_text.truncate(hint_text.find(" · Alt+M").unwrap_or(hint_text.len()));
+        let tail_budget = max_width.saturating_sub(display_width(&hint_text));
+        let line = format!("{hint_text}{}", truncate_display(&format!("{filter}{navigation}"), tail_budget));
         lines.push(Line::from(Span::styled(
             truncate_display(&line, max_width),
             dim,

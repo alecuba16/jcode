@@ -160,7 +160,8 @@ impl App {
     }
 
     /// Keep the actionable cause visible without dumping nested transport errors
-    /// or repeated request/configuration advice into the transcript.
+    /// or repeated request/configuration advice into the transcript. HTTP 429
+    /// responses stay verbatim so rate-limit details remain visible.
     pub(in super::super) fn compact_provider_failure(reason: &str) -> String {
         if crate::network_retry::committed_hosted_quota_error(reason) {
             return Self::HOSTED_COMMITTED_QUOTA_NOTICE.into();
@@ -168,24 +169,7 @@ impl App {
         if hosted_result_unconfirmed(reason) {
             return "Could not confirm the hosted turn’s result. It may still be running or already finished. Check the session before resending. Jcode did not resend your prompt.".into();
         }
-        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-        let compact = reason.find('{').and_then(|start| {
-            let mut values = serde_json::Deserializer::from_str(&reason[start..])
-                .into_iter::<serde_json::Value>();
-            let value = match values.next()? {
-                Ok(value) => value,
-                Err(error) => {
-                    crate::logging::debug(&format!("Provider failure body is not JSON: {error}"));
-                    return None;
-                }
-            };
-            let message = value
-                .pointer("/error/message")
-                .or_else(|| value.get("message"))
-                .and_then(serde_json::Value::as_str)?;
-            Some(format!("{}{}", &reason[..start], message))
-        });
-        crate::util::truncate_str(compact.as_deref().unwrap_or(&reason), 240).to_string()
+        super::helpers::rate_limit_parse::compact_provider_failure(reason)
     }
 
     /// Stop this dispatch, not the user's poke preference for future turns.

@@ -51,6 +51,9 @@ pub(crate) struct SectionVisibility {
     pub todos: bool,
     /// The Background summary row fits fully in the rect.
     pub background: bool,
+    /// The MCP servers section fits fully in the rect.
+    #[allow(dead_code)]
+    pub mcp: bool,
     /// The Usage section fits fully in the rect.
     pub usage: bool,
     /// The Compaction row fits fully in the rect.
@@ -71,6 +74,7 @@ enum Flag {
     Models,
     Todos,
     Background,
+    Mcp,
     Usage,
     Compaction,
     Changes,
@@ -89,7 +93,7 @@ pub(crate) struct SectionHeights {
     /// (height, section flag) pairs in the same order `render_sections`
     /// emits them. `front` walks the same truncating render, so a flag is
     /// set only when the section and everything before it fits the rect.
-    entries: [(u16, Option<Flag>); 15],
+    entries: [(u16, Option<Flag>); 16],
 }
 
 /// Compute all section heights for one placement pass. The expensive parts
@@ -111,6 +115,10 @@ pub(crate) fn section_heights(data: &InfoWidgetData, inner_width: u16) -> Sectio
             (
                 compact_background_summary_height(data),
                 Some(Flag::Background),
+            ),
+            (
+                compact_mcp_height(data, inner_width),
+                Some(Flag::Mcp),
             ),
             (compact_service_tier_height(data), None),
             (compact_usage_height(data), Some(Flag::Usage)),
@@ -137,7 +145,7 @@ impl SectionHeights {
     }
 
     pub(crate) fn visibility(&self, inner_height: u16) -> SectionVisibility {
-        let mut shown = [false; 7];
+        let mut shown = [false; 8];
         let mut front = 0u16;
         for &(height, flag) in &self.entries {
             if let Some(flag) = flag {
@@ -152,6 +160,7 @@ impl SectionHeights {
             models,
             todos,
             background,
+            mcp,
             usage,
             compaction,
             changes,
@@ -161,6 +170,7 @@ impl SectionHeights {
             model_info: models,
             todos,
             background,
+            mcp,
             usage,
             compaction,
             changes,
@@ -296,11 +306,12 @@ fn compact_usage_height(data: &InfoWidgetData) -> u16 {
                     .is_some_and(|hint| !hint.is_empty()),
             );
     }
-    if !info.available {
-        return 0;
-    }
     if matches!(info.provider, super::info_widget::UsageProvider::CostBased) {
-        return 1;
+        // `render_usage_compact` draws the caveat row first for partial or
+        // unpriced reports, so the usage section always owns at least one
+        // row for a cost-based provider that should render at all.
+        return u16::from(info.token_caveat().is_some())
+            + u16::from(info.available);
     }
     if matches!(info.provider, super::info_widget::UsageProvider::Copilot) {
         return 1;
@@ -310,6 +321,17 @@ fn compact_usage_height(data: &InfoWidgetData) -> u16 {
         + u16::from(info.primary_limit_label.is_some())
         + u16::from(info.secondary_limit_label.is_some())
         + u16::from(info.spark.is_some())
+}
+
+/// Overview rows used by the MCP servers section, mirroring
+/// `render_mcp_servers_line`: one joined row when it fits, otherwise a
+/// header plus one row per server.
+fn compact_mcp_height(data: &InfoWidgetData, inner_width: u16) -> u16 {
+    if data.mcp_servers.is_empty() {
+        return 0;
+    }
+    u16::try_from(super::info_widget::render_mcp_servers_line(&data.mcp_servers, inner_width).len())
+        .unwrap_or(u16::MAX)
 }
 
 /// Overview rows used by the Compaction section, mirroring [`render_sections`].
@@ -461,13 +483,14 @@ mod tests {
             mcp_servers: vec![("filesystem".to_string(), 5), ("github".to_string(), 2)],
             ..Default::default()
         };
-        // Wide widget: the joined line fits, so the MCP section is one row.
+        // Wide widget: the joined line fits, so the MCP section is one row
+        // on top of the selected-model row.
         let wide = compute_page_layout(&data, 60, 10);
-        assert_eq!(wide.max_page_height, 1, "model(0) + mcp(1) = 1");
+        assert_eq!(wide.max_page_height, 2, "model(1) + mcp(1) = 2");
         // Narrow widget: neither the full nor the compact joined line fits,
         // so the renderer falls back to a header plus one row per server.
         let narrow = compute_page_layout(&data, 20, 10);
-        assert_eq!(narrow.max_page_height, 3, "mcp header + 2 servers = 3");
+        assert_eq!(narrow.max_page_height, 4, "model(1) + mcp header + 2 servers = 4");
     }
 
     #[test]

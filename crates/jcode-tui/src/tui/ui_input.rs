@@ -300,23 +300,22 @@ pub(super) fn draw_prompt_history_search_overlay(
     frame.render_widget(Paragraph::new(lines), rect);
 }
 
-/// Draw the command-suggestion popover as a late overlay pass.
-///
-/// Called after the chunked layout (and info widgets) have rendered so the
-/// palette floats over existing rows instead of reserving layout height.
+/// Draw the command-suggestion popover as a late overlay pass, after the
+/// chunked layout, so it floats over rows instead of reserving height.
 pub(super) fn draw_command_suggestions_overlay(frame: &mut Frame, app: &dyn TuiState, area: Rect) {
     if let Some(picker) = app.inline_interactive_state()
         && picker.kind == crate::tui::PickerKind::Model
     {
-        // Use the command palette surface, not a separate bordered picker.
-        // Keep it above the composer and size the window before building rows
-        // so the selected model remains visible even on short terminals.
+        // Command palette overlay above the composer, sized before building rows
+        // so the selected model stays visible on short terminals.
         let height = area.y.saturating_sub(frame.area().y);
         let lines = super::inline_interactive_ui::model_suggestion_lines(
             picker,
             height as usize,
             area.width as usize,
             app.model_picker_target(),
+            // One row of space: the model wins over the advisory hint.
+            height != 1,
         );
         if !lines.is_empty() && area.width > 0 {
             let rect = Rect::new(

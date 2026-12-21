@@ -128,7 +128,7 @@ fn model_suggestions_align_provider_and_method_columns() {
     picker.filtered.push(1);
     for preview in [false, true] {
         picker.preview = preview;
-        let lines = model_suggestion_lines(&picker, 3, 120, Default::default());
+        let lines = model_suggestion_lines(&picker, 3, 120, Default::default(), true);
         let texts: Vec<String> = lines
             .iter()
             .take(2)
@@ -172,10 +172,10 @@ fn model_suggestions_measure_only_visible_filtered_rows() {
     picker.entries.push(hidden);
     // available_rows must cover one model row plus the always-reserved hint
     // row; the renderer shrinks visible rows before it ever drops the hint.
-    let baseline = model_suggestion_lines(&picker, 2, 120, Default::default());
+    let baseline = model_suggestion_lines(&picker, 2, 120, Default::default(), true);
     assert_eq!(baseline.len(), 2, "one row plus the reserved hint row");
     picker.filtered.push(1);
-    let lines = model_suggestion_lines(&picker, 2, 120, Default::default());
+    let lines = model_suggestion_lines(&picker, 2, 120, Default::default(), true);
     // The hidden 200-char entry must not inflate the visible row's columns:
     // the only difference is the remaining-results indicator span.
     assert_eq!(
@@ -186,15 +186,15 @@ fn model_suggestions_measure_only_visible_filtered_rows() {
     assert_eq!(lines[1].spans, baseline[1].spans);
     picker.filtered = vec![1, 0];
     picker.selected = 1;
-    let scrolled = model_suggestion_lines(&picker, 2, 120, Default::default());
+    let scrolled = model_suggestion_lines(&picker, 2, 120, Default::default(), true);
     assert_eq!(
         scrolled[0].spans[..scrolled[0].spans.len() - 1],
         baseline[0].spans
     );
     assert_eq!(scrolled[1].spans, baseline[1].spans);
-    assert!(model_suggestion_lines(&picker, 0, 120, Default::default()).is_empty());
+    assert!(model_suggestion_lines(&picker, 0, 120, Default::default(), true).is_empty());
     // Zero model rows still reserves the hint when any row fits nowhere else.
-    let hint_only = model_suggestion_lines(&picker, 1, 120, Default::default());
+    let hint_only = model_suggestion_lines(&picker, 1, 120, Default::default(), true);
     assert_eq!(
         hint_only.len(),
         1,
@@ -443,7 +443,7 @@ fn oauth_email_is_visible_in_unselected_suggestion_rows_and_width_scan() {
     picker.selected = 1;
     picker.entries[0].options[0].api_method = "claude-oauth@personal".into();
     picker.entries[0].options[0].detail = "account f***n@example.com".into();
-    let lines = model_suggestion_lines(&picker, 6, 120, Default::default());
+    let lines = model_suggestion_lines(&picker, 6, 120, Default::default(), true);
     assert!(
         lines
             .iter()

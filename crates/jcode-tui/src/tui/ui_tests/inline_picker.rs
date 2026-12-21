@@ -328,6 +328,7 @@ fn model_suggestions_show_focused_filter_and_route_focus() {
         10,
         120,
         Default::default(),
+        true,
     );
     let text = lines
         .iter()
@@ -376,15 +377,25 @@ base_url = "https://gateway.example.test/v1"
 [[providers.label-gw.models]]
 id = "vendor/my-model"
 name = "Juno"
+
+[providers.other-gw]
+type = "openai-compatible"
+base_url = "https://other.example.test/v1"
+
+[[providers.other-gw.models]]
+id = "vendor/my-model"
+name = "Other Label"
 "#,
     )
     .expect("write config");
 
     let mut state = model_picker_state();
-    let picker = state.inline_interactive_state.as_mut().unwrap();
-    picker.entries[0].name = "vendor/my-model".to_string();
-    picker.entries[0].options[0].provider = "label-gw".to_string();
-    picker.entries[0].options[0].api_method = "openai-compatible:label-gw".to_string();
+    {
+        let picker = state.inline_interactive_state.as_mut().unwrap();
+        picker.entries[0].name = "vendor/my-model".to_string();
+        picker.entries[0].options[0].provider = "label-gw".to_string();
+        picker.entries[0].options[0].api_method = "openai-compatible:label-gw".to_string();
+    }
 
     let lines = render_inline_picker(&state, 80, 12);
     let text = lines.join("\n");
@@ -397,13 +408,32 @@ name = "Juno"
         "raw id should not be the visible row title:\n{text}"
     );
 
-    // Without the profile active the row falls back to the raw id.
+    // Without the profile marker the row provider still resolves its own
+    // profile's label (remote clients carry no env markers), and a different
+    // provider's label for the same wire id never leaks onto this row.
     crate::env::remove_var("JCODE_NAMED_PROVIDER_PROFILE");
     let lines = render_inline_picker(&state, 80, 12);
     let text = lines.join("\n");
     assert!(
+        text.contains("Juno"),
+        "row provider resolves its profile label without the env marker:\n{text}"
+    );
+    assert!(
+        !text.contains("Other Label"),
+        "another provider's label must not leak onto the row:\n{text}"
+    );
+    state
+        .inline_interactive_state
+        .as_mut()
+        .unwrap()
+        .entries[0]
+        .options[0]
+        .provider = "unrelated-gw".to_string();
+    let lines = render_inline_picker(&state, 80, 12);
+    let text = lines.join("\n");
+    assert!(
         text.contains("vendor/my-model"),
-        "no active profile keeps the raw id:\n{text}"
+        "no profile and no matching provider keep the raw id:\n{text}"
     );
 
     if let Some(prev_home) = prev_home {
