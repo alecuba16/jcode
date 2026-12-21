@@ -304,7 +304,7 @@ mod tests {
     /// Env-mutating tests must not race each other or the default-gate test:
     /// JCODE_* vars are process-global and tests run on parallel threads.
     /// Uses the shared storage test-env lock so other suites respect it too.
-    fn folding_env_lock() -> std::sync::MutexGuard<'static, ()> {
+    fn folding_env_lock() -> crate::storage::TestEnvGuard {
         crate::storage::lock_test_env()
     }
 
