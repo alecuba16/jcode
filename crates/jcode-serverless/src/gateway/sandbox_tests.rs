@@ -19,8 +19,16 @@ struct Fixture {
 
 impl Fixture {
     async fn start(configure: impl FnOnce(&mut GatewayHandlers)) -> Self {
-        let root = tempfile::tempdir().unwrap();
         let signer = TenantGrantSigner::new(SecretString::new("sandbox-test"));
+        Self::with_proxy(signer, "unused".into(), configure).await
+    }
+
+    async fn with_proxy(
+        signer: TenantGrantSigner,
+        endpoint: String,
+        configure: impl FnOnce(&mut GatewayHandlers),
+    ) -> Self {
+        let root = tempfile::tempdir().unwrap();
         let checks = Arc::new(AtomicUsize::new(0));
         let verified = checks.clone();
         let storage = root.path().to_owned();
@@ -46,10 +54,17 @@ impl Fixture {
                 let checkpoint: TurnCheckpoint = serde_json::from_slice(&bytes).unwrap();
                 let workspace = ctx.sandbox_workspace(&session);
                 assert!(workspace.is_none_or(MobileWorkspace::is_live));
-                assert_eq!(checkpoint.pending_dispatch.is_none(), workspace.is_some());
+                let scoped = checkpoint
+                    .context
+                    .as_ref()
+                    .is_some_and(|c| c.tool_scope.is_some());
+                assert_eq!(
+                    checkpoint.pending_dispatch.is_none(),
+                    workspace.is_some() || scoped
+                );
                 assert_eq!(
                     scan_inflight_checkpoints(&storage).is_empty(),
-                    workspace.is_some()
+                    workspace.is_some() || scoped
                 );
                 Box::pin(async { Ok(Arc::new(()) as Arc<dyn Send + Sync>) })
             })),
@@ -75,7 +90,7 @@ impl Fixture {
         let gateway = ServerlessGateway::start_with_handlers(
             "127.0.0.1:0".parse().unwrap(),
             root.path().to_owned(),
-            "unused".into(),
+            endpoint,
             signer.clone(),
             handlers,
         )
@@ -131,6 +146,34 @@ async fn health_requires_verifier_and_executor_but_not_mobile_models() {
             assert_eq!(f.checks.load(Ordering::SeqCst), 0);
         }
     }
+}
+
+#[tokio::test]
+async fn scoped_posts_require_policy_and_never_queue_work_for_a_legacy_gateway() {
+    let mut f = Fixture::start(|_| {}).await;
+    let path = "/v1/sessions/room/scoped-turn";
+    let body = r#"{"prompt":"hello","provider":"openai","context":{"tool_scope":{"only":[]}}}"#;
+    let auth = format!("{CAPS}{AUTH}{ID}");
+    for invalid in [
+        BODY,
+        r#"{"prompt":"hello","provider":"openai","context":{"tool_scope":null}}"#,
+    ] {
+        let response = f.post(path, "openai", &auth, invalid).await;
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    }
+    assert_eq!(f.checks.load(Ordering::SeqCst), 0);
+    assert!(f.executed.try_recv().is_err());
+    for headers in ["", &auth] {
+        let response = f.post(path, "openai", headers, body).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let (ctx, request) = f.executed.try_recv().unwrap();
+        assert_eq!(ctx.sandbox_workspace("room").is_some(), !headers.is_empty());
+        assert_eq!(
+            request.context.unwrap().tool_scope,
+            Some(ToolScope::Only(vec![]))
+        );
+    }
+    assert_eq!(f.checks.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -204,6 +247,186 @@ async fn mobile_keeps_its_private_scope_and_directory() {
     assert_eq!(workspace.session(), ctx.execution_scope(id));
     assert_eq!(workspace.directory(), "/home/jcode/project");
     assert!(!workspace.is_live());
+}
+
+#[tokio::test]
+async fn fresh_mobile_chat_chooses_the_pool_default_before_the_first_message() {
+    use crate::auth_proxy::{AuthProxyServer, TenantSecretVault};
+    use serde_json::{Value, json};
+
+    let signer = TenantGrantSigner::new(SecretString::new("mobile-test"));
+    let proxy = AuthProxyServer::start(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:1".parse().unwrap(),
+        signer.clone(),
+        TenantSecretVault::new(),
+    )
+    .await
+    .unwrap();
+    let mut f = Fixture::with_proxy(signer, format!("http://{}", proxy.addr()), |handlers| {
+        handlers.mobile_models = Some(|_| vec![]);
+    })
+    .await;
+    // An old provider is still stored. Its presence doesn't make it the
+    // preferred account, even though the phone uses it to discover the vault.
+    let upload = json!({
+        "account_token":"account-canary", "provider":"anthropic",
+        "credentials":{"anthropic":"old-test-login", "openai":"preferred-test-login"},
+        "routing":{"version":1,"failover_enabled":true,"routes":[
+            {"slot":"anthropic","provider":"anthropic","account_key":"claude:old","priority":2,"auto_switch":true},
+            {"slot":"openai","provider":"openai","account_key":"openai:preferred","priority":0,"auto_switch":true}
+        ]}
+    });
+    let exchange = http_call(
+        f.gateway.addr(),
+        "POST",
+        "/v1/auth/exchange",
+        None,
+        &upload.to_string(),
+    )
+    .await;
+    assert!(exchange.starts_with("HTTP/1.1 200"));
+    let cloud = "/v1/mobile/cloud";
+    let create = f
+        .post(cloud, "anthropic", "", r#"{"req":"create_session"}"#)
+        .await;
+    let decode =
+        |wire: &str| serde_json::from_str::<Value>(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let created = decode(&create);
+    assert_eq!(created["provider"], "openai");
+    assert_eq!(created["execution_environments"], json!([]));
+    assert!(!create.contains("preferred") && !create.contains("old-test-login"));
+    let id = created["event"]["session"]["session_id"].as_str().unwrap();
+    for req in ["get_runtime_info", "attach_session"] {
+        let body = json!({"req":req, "session_id":id}).to_string();
+        assert_eq!(
+            decode(&f.post(cloud, "anthropic", "", &body).await)["provider"],
+            "openai"
+        );
+    }
+    assert!(f.executed.try_recv().is_err());
+    let body = json!({"req":"send_message","session_id":id,"content":"hello"}).to_string();
+    let headers = format!("{ID}{AUTH}X-Jcode-Stream-Turn: 1\r\n");
+    let turn = "/v1/mobile/turn";
+    // Creation conveys no authority to run a turn under the bootstrap grant.
+    let stale = f.post(turn, "anthropic", &headers, &body).await;
+    assert!(stale.starts_with("HTTP/1.1 400"));
+    assert!(f.executed.try_recv().is_err());
+    let reply = f.post(turn, "openai", &headers, &body).await;
+    assert!(
+        reply.contains("text/event-stream") && reply.contains("done"),
+        "{reply}"
+    );
+    let (_, req) = f.executed.try_recv().unwrap();
+    assert_eq!(req.provider, "openai");
+    assert!(req.context.unwrap().route.is_none());
+    assert!(f.executed.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn mobile_cost_is_scoped_and_passive_info_does_not_authorize_or_renew() {
+    use serde_json::{Value, json};
+    use tokio::sync::Notify;
+    let ready = Arc::new(Notify::new());
+    let finish = Arc::new(Notify::new());
+    let f = Fixture::start(|handlers| {
+        handlers.mobile_models = Some(|_| panic!("a passive read must not refresh the catalog"));
+        let (ready, finish) = (ready.clone(), finish.clone());
+        handlers.turn_executor = Some(Arc::new(move |_, _, _| {
+            let (ready, finish) = (ready.clone(), finish.clone());
+            Box::pin(async move {
+                let serving = |key: &str| {
+                    drop(live_serving_reporter(
+                        Some(&jcode_provider_core::VaultAccountRoute {
+                            account_key: key.into(),
+                            ..Default::default()
+                        }),
+                        Some("claude-sonnet-4-5"),
+                    ));
+                };
+                serving("anthropic-api");
+                live_api_cost_reporter().unwrap()(jcode_provider_core::SessionApiCost {
+                    nanos: 12_345_678,
+                    partial: false,
+                });
+                ready.notify_one();
+                finish.notified().await;
+                serving("claude:private-login");
+                Ok(TurnResult {
+                    response: "ok".into(),
+                    context: None,
+                    served_account: None,
+                    usage: None,
+                })
+            })
+        }));
+    })
+    .await;
+    let cloud = async |input: Value| -> Value {
+        let raw = f
+            .post("/v1/mobile/cloud", "anthropic", "", &input.to_string())
+            .await;
+        assert!(!raw.contains("private-login") && !raw.contains("served_account"));
+        serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let create = || cloud(json!({"req":"create_session"}));
+    let id = create().await["event"]["session"]["session_id"].take();
+    let other = create().await["event"]["session"]["session_id"].take();
+    let info = |id: &Value| {
+        cloud(json!({"req":"runtime_command","command":"info","args":[],"session_id":id}))
+    };
+    let expected = json!({"nanos":"12345678","partial":false});
+    let turn = async {
+        let input = json!({"req":"send_message","session_id":id,"content":"test"});
+        let raw = f
+            .post(
+                "/v1/mobile/turn",
+                "anthropic",
+                &format!("{ID}{AUTH}"),
+                &input.to_string(),
+            )
+            .await;
+        let result: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(result["session_api_cost"], expected);
+    };
+    let probe = async {
+        tokio::time::timeout(Duration::from_secs(5), ready.notified())
+            .await
+            .unwrap();
+        let runtime = info(&id).await;
+        assert_eq!(runtime["event"]["ev"], "runtime_info");
+        assert_eq!(runtime["event"]["routes"], json!([]));
+        assert_eq!(runtime["session_api_cost"], expected);
+        assert_eq!(runtime["auth_method"], "api_key");
+        assert!(runtime.get("active_turn_id").is_none());
+        assert!(info(&other).await.get("session_api_cost").is_none());
+        finish.notify_one();
+    };
+    tokio::join!(turn, probe);
+    for out in [
+        info(&id).await,
+        cloud(json!({"req":"attach_session","session_id":id})).await,
+        cloud(json!({"req":"get_history","session_id":id})).await,
+    ] {
+        assert_eq!(out["session_api_cost"], expected);
+        assert_eq!(out["execution_environments"], json!([]));
+        assert_eq!(out["auth_method"], "oauth");
+        assert_eq!(out["served_model"], "claude-sonnet-4-5");
+    }
+    let fork = cloud(json!({"req":"fork_session","session_id":id})).await;
+    assert!(
+        info(&fork["event"]["session"]["session_id"])
+            .await
+            .get("session_api_cost")
+            .is_none()
+    );
+    assert_eq!(
+        cloud(json!({"req":"clear","session_id":id})).await["event"]["ev"],
+        "ok"
+    );
+    let cleared = info(&id).await;
+    assert!(cleared.get("session_api_cost").is_none() && cleared.get("auth_method").is_none());
+    assert_eq!(f.checks.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

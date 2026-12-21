@@ -63,8 +63,8 @@ pub(crate) enum CloudEphemeralCommand {
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::args::{Args, CloudCommand, CloudEphemeralCommand, Command};
     use crate::cli::args::tests::on_cli_parser_stack;
+    use crate::cli::args::{Args, CloudCommand, CloudEphemeralCommand, Command};
     use clap::Parser;
 
     #[test]

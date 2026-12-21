@@ -19,11 +19,43 @@ pub(crate) use telemetry_mobile::{MobileCommand, MobileMessagesState, TelemetryC
 mod value_enums;
 pub(crate) use value_enums::{ProviderAuthArg, TranscriptModeArg};
 
+pub(crate) type Args = ParsedArgs<Command>;
+
+// The root has options but no positional arguments. For a terminal launch
+// we can skip building every subcommand (including a copy of all global
+// flags for each one). Keep the options and conversion in one place. A
+// subcommand, help, version, or any parse error goes to the full parser.
+#[derive(Subcommand)]
+enum NoSubcommands {}
+
+impl Args {
+    pub(crate) fn parse_launch() -> Self {
+        if std::env::args_os()
+            .nth(1)
+            .is_none_or(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+            && let Some(args) = Self::terminal_from(std::env::args_os())
+        {
+            return args;
+        }
+        Self::parse()
+    }
+
+    fn terminal_from(
+        argv: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
+    ) -> Option<Self> {
+        use clap::{CommandFactory, FromArgMatches};
+        let mut matches = ParsedArgs::<NoSubcommands>::command()
+            .try_get_matches_from(argv)
+            .ok()?;
+        Self::from_arg_matches_mut(&mut matches).ok()
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "jcode")]
 #[command(version = jcode_build_meta::version())]
 #[command(about = "J-Code: A coding agent using Claude Max or ChatGPT Pro subscriptions")]
-pub(crate) struct Args {
+pub(crate) struct ParsedArgs<C: Subcommand> {
     /// Experimental voice conversation mode with local spoken replies
     #[arg(long, global = true)]
     pub(crate) jarvis: bool,
@@ -40,7 +72,6 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) jarvis_screen: bool,
 
-    /// Initial provider to use (jcode, claude, openai, openai-api, openrouter, azure, opencode, opencode-go, zai, 302ai, baseten, conifer, cortecs, comtegra, deepseek, fpt, firmware, huggingface, moonshotai, nebius, scaleway, stackit, groq, mistral, perplexity, togetherai, deepinfra, xai, grok-build, nvidia-nim, lmstudio, ollama, chutes, cerebras, alibaba-coding-plan, openai-compatible, cursor, copilot, gemini, antigravity, google, or auto-detect). Interactive sessions can switch providers with /model.
     /// Initial provider to use (jcode, claude, openai, openai-api, openrouter, azure, opencode, opencode-go, zai, 302ai, baseten, conifer, cortecs, comtegra, deepseek, fpt, firmware, huggingface, moonshotai, nebius, scaleway, stackit, groq, mistral, perplexity, togetherai, deepinfra, xai, grok-build, nvidia-nim, lmstudio, ollama, chutes, cerebras, alibaba-coding-plan, openai-compatible, cursor, cursor-acp, copilot, gemini, antigravity, google, or auto-detect). Interactive sessions can switch providers with /model.
     #[arg(short, long, default_value = "auto", global = true)]
     pub(crate) provider: ProviderChoice,
@@ -172,7 +203,7 @@ pub(crate) struct Args {
     pub(crate) mcp_tools_token_threshold: Option<usize>,
 
     #[command(subcommand)]
-    pub(crate) command: Option<Command>,
+    pub(crate) command: Option<C>,
 }
 
 #[derive(Subcommand, Debug)]

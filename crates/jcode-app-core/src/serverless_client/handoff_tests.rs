@@ -17,11 +17,17 @@ mod receipt_tests;
 #[tokio::test]
 async fn sandbox_headers_are_request_local_and_only_for_the_canonical_initial_post() {
     use reqwest::header::{AUTHORIZATION, HeaderValue};
-    let (client, post, _) = turn_post(DEFAULT_SERVERLESS_URL, "native", PostKind::Initial, || {
-        let mut bearer = HeaderValue::from_static("Bearer synthetic-key");
-        bearer.set_sensitive(true);
-        Some(bearer)
-    })
+    let (client, post, _) = turn_post(
+        DEFAULT_SERVERLESS_URL,
+        "native",
+        PostKind::Initial,
+        false,
+        || {
+            let mut bearer = HeaderValue::from_static("Bearer synthetic-key");
+            bearer.set_sensitive(true);
+            Some(bearer)
+        },
+    )
     .unwrap();
     let post = post.build().unwrap();
     assert_eq!(post.method(), reqwest::Method::POST);
@@ -58,6 +64,7 @@ async fn sandbox_headers_are_request_local_and_only_for_the_canonical_initial_po
             } else {
                 PostKind::Initial
             },
+            false,
             || panic!("unexpected login lookup"),
         )
         .unwrap();
@@ -76,6 +83,7 @@ async fn sandbox_headers_are_request_local_and_only_for_the_canonical_initial_po
             DEFAULT_SERVERLESS_URL,
             "native",
             PostKind::WithoutDevice,
+            false,
             || None
         )
         .is_err()
@@ -84,18 +92,21 @@ async fn sandbox_headers_are_request_local_and_only_for_the_canonical_initial_po
         DEFAULT_SERVERLESS_URL,
         "native",
         PostKind::WithoutDevice,
+        true,
         || Some(HeaderValue::from_static("Bearer fixture")),
     )
     .unwrap();
-    assert!(
-        offline
-            .build()
-            .unwrap()
-            .headers()
-            .contains_key(AUTHORIZATION)
-    );
-    let (_, ordinary, _) =
-        turn_post(DEFAULT_SERVERLESS_URL, "native", PostKind::Initial, || None).unwrap();
+    let offline = offline.build().unwrap();
+    assert!(offline.headers().contains_key(AUTHORIZATION));
+    assert_eq!(offline.url().path(), "/v1/sessions/native/scoped-turn");
+    let (_, ordinary, _) = turn_post(
+        DEFAULT_SERVERLESS_URL,
+        "native",
+        PostKind::Initial,
+        false,
+        || None,
+    )
+    .unwrap();
     let ordinary = ordinary.build().unwrap();
     assert!(!ordinary.headers().contains_key(AUTHORIZATION));
     assert_eq!(
@@ -466,6 +477,9 @@ async fn standalone_turn_cannot_resume_even_on_a_valid_token() {
 
 #[tokio::test]
 async fn native_turn_reattaches_across_json_and_sse_handoffs() {
+    let _sandbox = crate::auth::test_sandbox::AuthTestSandbox::new().unwrap();
+    let _policy =
+        crate::tool::register_session_tool_policy("rolling_session", None, Default::default());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let provider = ServerlessGatewayProvider {
         inference: None,
@@ -621,6 +635,117 @@ async fn native_turn_reattaches_across_json_and_sse_handoffs() {
 }
 
 #[tokio::test]
+async fn tool_scope_checked_before_initial_post_and_again_before_resume() -> Result<()> {
+    let sandbox = crate::auth::test_sandbox::AuthTestSandbox::new()?;
+    let _tmp = jcode_env::EnvVarGuard::set("TMPDIR", sandbox.root());
+    let _socket = jcode_env::EnvVarGuard::set("JCODE_SOCKET", sandbox.root().join("scope.sock"));
+    let _test = jcode_env::EnvVarGuard::set("JCODE_TEST_SESSION", "1");
+    for (resume, capable) in [(false, false), (true, false), (false, true), (true, true)] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let gateway = format!("http://{}", listener.local_addr()?);
+        let session = "tool_scope_handoff";
+        let turn_id = uuid::Uuid::new_v4().to_string();
+        let token = uuid::Uuid::new_v4().to_string();
+        let request: TurnRequest = serde_json::from_value(json!({
+            "prompt":"private", "provider":"anthropic", "context":{"tool_scope":{"only":["read"]}}
+        }))?;
+        let server = async {
+            let (mut health, headers) = next_request(&listener).await;
+            assert!(headers.starts_with("GET /health "));
+            let feature = if capable {
+                "tool_scope.v1"
+            } else {
+                "tool_scope.v10"
+            };
+            reply(
+                &mut health,
+                "application/json",
+                &json!({"capabilities":["turn_context.v1", "turns.cancel.v1", feature]})
+                    .to_string(),
+            )
+            .await;
+            if !capable {
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                        .await
+                        .is_err()
+                );
+                return;
+            }
+            let (mut socket, headers) = next_request(&listener).await;
+            // Health and the POST can hit different generations. A legacy
+            // handler must not mistake this for an unrestricted turn.
+            if resume {
+                assert!(headers.starts_with("POST /v1/sessions/tool_scope_handoff/scoped-resume "));
+                assert_eq!(header(&headers, "x-jcode-resume"), token);
+            } else {
+                assert!(headers.starts_with("POST /v1/sessions/tool_scope_handoff/scoped-turn "));
+            }
+            let mut body = vec![0; header(&headers, "content-length").parse().unwrap()];
+            socket.read_exact(&mut body).await.unwrap();
+            let posted: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(posted["context"]["tool_scope"], json!({"only":["read"]}));
+            reply(&mut socket, "application/json", r#"{"response":"ok"}"#).await;
+        };
+        let client = async {
+            if !resume {
+                let result = submit(&gateway, session, "grant", request, None).await;
+                if capable {
+                    assert_eq!(result.unwrap().response, "ok");
+                } else {
+                    let error = result.err().unwrap();
+                    assert!(error.to_string().contains("tool_scope.v1"));
+                    assert!(error.to_string().contains("No inference request was sent"));
+                }
+                return;
+            }
+            let submission = Submission {
+                gateway_url: &gateway,
+                session_id: session,
+                grant: "grant",
+                turn_id: &turn_id,
+                request,
+                native: None,
+                progress_mode: conversation::ProgressMode::Stream,
+                vault_sync: Default::default(),
+                supersede_stale: None,
+                cancel: cancellation::register(
+                    &build_client(&gateway, None).unwrap(),
+                    &gateway,
+                    session,
+                    "grant",
+                    &turn_id,
+                    None,
+                ),
+            };
+            let result = submission.attempt(Some(&token), None).await;
+            if capable {
+                assert!(matches!(result, Ok(TurnOutcome::Finished(_))));
+            } else {
+                let error = result.err().unwrap();
+                let message = format!("{error:#}");
+                assert!(message.contains("could not verify tool restrictions"));
+                assert_eq!(
+                    crate::network_retry::hosted_turn_stop(&message),
+                    Some(crate::network_retry::HostedTurnStop::Unknown)
+                );
+                assert!(
+                    !message.contains("No inference request was sent"),
+                    "{message}"
+                );
+                assert!(!message.contains("before retrying"), "{message}");
+                assert!(error.to_string().contains("Review your workspace"));
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(server, client);
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn stop_during_handoff_prevents_continuation_submission() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gateway = format!("http://{}", listener.local_addr().unwrap());
@@ -647,6 +772,7 @@ async fn stop_during_handoff_prevents_continuation_submission() {
             session,
             "grant",
             &id,
+            None,
         ),
     };
     crate::turn_cancel_registry::remote::fire(session);
@@ -667,6 +793,81 @@ async fn stop_during_handoff_prevents_continuation_submission() {
     assert!(!headers.to_ascii_lowercase().contains("authorization:"));
     assert_eq!(header(&headers, GRANT_HEADER), "grant");
     reply(&mut cancel, "application/json", "{}").await;
+}
+
+#[tokio::test]
+async fn explicit_stop_after_grant_expiry_stays_on_the_original_turn() -> Result<()> {
+    let _home = crate::auth::test_sandbox::AuthTestSandbox::new()?;
+    let _key = jcode_env::EnvVarGuard::set("JCODE_API_KEY", "synthetic-stop-key");
+    for (tenant, provider) in [
+        ("owner", "worker"),
+        ("other", "worker"),
+        ("owner", "openai"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let gateway = format!("http://{}", listener.local_addr()?);
+        let client = build_client(&gateway, None)?;
+        let session = "expired-stop";
+        let id = uuid::Uuid::new_v4().to_string();
+        let expired = "owner:worker:1.signature";
+        let fresh = format!("{tenant}:{provider}:{}.signature", now_unix_s() + 3600);
+        let lifecycle = credential_lifecycle::GrantLifecycle::new(
+            gateway.clone(),
+            expired.into(),
+            "worker".into(),
+            "owner".into(),
+        );
+        let stop = cancellation::register(
+            &client,
+            &gateway,
+            session,
+            expired,
+            &id,
+            Some((&lifecycle, "worker")),
+        );
+        crate::turn_cancel_registry::remote::fire(session);
+        crate::turn_cancel_registry::remote::fire(session);
+        assert!(stop.cancelled());
+        drop(stop); // The streaming task can be aborted immediately on Stop.
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut socket, headers) = next_request(&listener).await;
+            assert!(headers.starts_with("POST /v1/auth/exchange "));
+            let mut body = vec![0; header(&headers, "content-length").parse().unwrap()];
+            socket.read_exact(&mut body).await.unwrap();
+            let auth: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(auth["account_token"], "synthetic-stop-key");
+            assert_eq!(auth["provider"], "worker");
+            assert_eq!(auth["credentials"], json!({}));
+            assert!(auth.get("routing").is_none() && auth.get("prompt").is_none());
+            let response =
+                json!({"tenant_id":tenant,"provider":provider,"grant":fresh,"expires_in":3600});
+            reply(&mut socket, "application/json", &response.to_string()).await;
+            if tenant == "owner" && provider == "worker" {
+                let (mut cancel, headers) = next_request(&listener).await;
+                assert!(
+                    headers.starts_with(&format!("POST /v1/sessions/{session}/turns/{id}/cancel "))
+                );
+                assert_eq!(header(&headers, GRANT_HEADER), fresh);
+                assert!(!headers.to_ascii_lowercase().contains("authorization:"));
+                // A refusal must not trigger another exchange or POST.
+                cancel
+                    .get_mut()
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        })
+        .await?;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
 }
 
 async fn sever_stream(listener: &TcpListener, session: &str) -> String {
@@ -699,6 +900,7 @@ async fn next_lookup(listener: &TcpListener, session: &str, id: &str) -> BufRead
         assert!(headers.starts_with(&format!("{turn}/result ")));
         assert_eq!(header(&headers, SERVING_MODEL_HEADER), "1");
         assert_eq!(header(&headers, RESPONSE_USAGE_HEADER), "1");
+        assert_eq!(header(&headers, SESSION_API_COST_HEADER), "1");
         return socket;
     }
 }
@@ -942,7 +1144,7 @@ async fn live_vault_repair(renewal: bool) -> Result<()> {
                     TenantId::remote("sync-tenant")
                 })
             })),
-            worker_attach: Some(Arc::new(|_, _, mut socket, _, _, _| {
+            worker_attach: Some(Arc::new(|_, _, mut socket, _, _, _, _| {
                 Box::pin(async move {
                     let _ = socket.read_u8().await;
                 })

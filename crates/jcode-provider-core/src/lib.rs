@@ -20,6 +20,7 @@ pub mod request_compression;
 pub mod retry_after;
 pub mod selection;
 pub mod service_tier;
+mod session_api_cost;
 pub mod transport;
 pub mod ws_deflate;
 
@@ -31,6 +32,7 @@ pub use account_routing::{
 pub use jcode_message_types::ServingAuth;
 pub use jcode_message_types::cache::input_includes_cache;
 pub use jcode_usage_types::{ModelUsage, compare_model_usage};
+pub use session_api_cost::{SessionApiCost, deserialize_session_api_cost, usd_nanos};
 pub use transport::is_transient_transport_error;
 
 pub use anthropic::{
@@ -246,6 +248,12 @@ pub trait Provider: Send + Sync {
     /// identical across all writers (record + lookup paths); the OpenRouter
     /// slot returns its profile id or api base.
     fn capability_scope(&self) -> Option<String> {
+        None
+    }
+
+    /// Display-only session subtotal from a remote agent loop. Never settle it
+    /// as a per-response receipt or expose a previous session's observation.
+    fn session_api_cost(&self, _session_id: &str) -> Option<SessionApiCost> {
         None
     }
 

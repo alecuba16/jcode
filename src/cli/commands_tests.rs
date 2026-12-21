@@ -1369,6 +1369,8 @@ async fn check_followup_dispatch_all_modes(goal_only: bool) {
                     // The undelivered goal is delivered once, then the repeat
                     // is rejected as unchanged before the guard can fire.
                     (true, true) => 1,
+                    // TestProvider never calls a tool. The no-progress guard
+                    // stops these replies before the three-turn state cap.
                     (true, false) => 2,
                 },
                 "{mode}, enabled={enabled}, goal_only={goal_only}"

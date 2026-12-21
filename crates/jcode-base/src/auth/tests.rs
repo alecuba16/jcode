@@ -1056,6 +1056,7 @@ fn claude_rejected_refresh_readiness_matches_full_fast_and_model_routes() {
     // the store renames unknown requested labels, so derive the label first
     // and reuse it so every upsert updates the same account.
     let label = claude::primary_account_label();
+    let saved_method = format!("claude-oauth@{label}");
     claude::set_active_account_override(Some(label.clone()));
     crate::env::set_var("ANTHROPIC_API_KEY", "test-independent-api-key");
     let now = chrono::Utc::now().timestamp_millis();
@@ -1091,7 +1092,7 @@ fn claude_rejected_refresh_readiness_matches_full_fast_and_model_routes() {
             AuthState::Available,
         ),
     ] {
-        claude::upsert_account(claude::AnthropicAccount {
+        let saved_label = claude::upsert_account(claude::AnthropicAccount {
             label: label.clone(),
             access: "readiness-access".into(),
             refresh: refresh.into(),
@@ -1101,6 +1102,7 @@ fn claude_rejected_refresh_readiness_matches_full_fast_and_model_routes() {
             scopes: vec!["user:inference".into()],
         })
         .unwrap();
+        assert_eq!(saved_label, label, "saved account: {case}");
         AuthStatus::invalidate_cache();
         for status in [AuthStatus::check_fast(), AuthStatus::check()] {
             assert!(status.anthropic.has_oauth, "{case}");
@@ -1155,10 +1157,8 @@ fn claude_rejected_refresh_readiness_matches_full_fast_and_model_routes() {
         );
         let saved = routes
             .iter()
-            .find(|r| {
-                r.api_method == format!("claude-oauth@{label}") && r.model == "claude-sonnet-4-6"
-            })
-            .unwrap();
+            .find(|r| r.api_method == saved_method && r.model == "claude-sonnet-4-6")
+            .expect("saved login must have a model route");
         assert_eq!(
             saved.available,
             expected == AuthState::Available,
