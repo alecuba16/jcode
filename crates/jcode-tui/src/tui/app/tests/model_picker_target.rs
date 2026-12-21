@@ -30,6 +30,7 @@ fn runtime_model_entry(name: &str, provider: &str, api_method: &str) -> PickerEn
         old: false,
         created_date: None,
         effort: None,
+        is_memory_model: false,
     }
 }
 

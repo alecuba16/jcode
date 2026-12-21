@@ -748,6 +748,7 @@ name = "Juno"
         old: false,
         created_date: None,
         effort: None,
+        is_memory_model: false,
     };
     assert_eq!(
         picker_entry_pretty_name(&entry),
