@@ -7,20 +7,7 @@
 //! duplication and inconsistency (raw vs pretty model ids).
 //!
 //! This module is the single source of truth for compact fact formatting
-//! (`pretty_model`, `dir_label`, and related helpers).
-
-/// Render `claude-opus-4-8` as `Opus 4.8`, `gpt-5.5` as `GPT-5.5`, etc. Single
-/// source of truth for the human-friendly model name across every compact UI
-/// surface. The redundant `Claude ` family prefix is dropped: the provider
-/// fact already says Claude/Anthropic, so the model reads as `Fable 5` or
-/// `Sonnet 4.5` rather than `Claude Fable 5`.
-pub(crate) fn pretty_model(model: &str) -> String {
-    let pretty = crate::tui::app::helpers::model_names::pretty_model_display_name(model);
-    match pretty.strip_prefix("Claude ") {
-        Some(rest) if !rest.trim().is_empty() => rest.to_string(),
-        _ => pretty,
-    }
-}
+//! (`status_model`, `dir_label`, and related helpers).
 
 /// Model label for a status line with a provider fact beside it: configured
 /// profile name first, curated family next, picker prettification last. The
@@ -83,17 +70,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pretty_model_drops_redundant_claude_prefix() {
-        assert_eq!(pretty_model("claude-opus-4-8"), "Opus 4.8");
-        assert_eq!(pretty_model("claude-sonnet-4-5"), "Sonnet 4.5");
-        assert_eq!(pretty_model("claude-fable-5"), "Fable 5");
-        // Non-Claude ids are untouched.
-        assert_eq!(pretty_model("gpt-5.5"), "GPT-5.5");
-        assert_eq!(pretty_model("gemini-2.5-pro"), "Gemini 2.5 Pro");
-    }
-
-    #[test]
     fn status_model_reads_routing_ids_as_names() {
+        // The fallback consults the active-profile markers, which a dev shell
+        // or sibling test may leave set; scrub them so the assertions are
+        // hermetic and restore them afterwards.
+        let _guard = crate::storage::lock_test_env();
+        let markers = [
+            "JCODE_NAMED_PROVIDER_PROFILE",
+            "JCODE_OPENROUTER_CACHE_NAMESPACE",
+        ];
+        let previous: Vec<(_, Option<std::ffi::OsString>)> = markers
+            .iter()
+            .map(|key| (*key, jcode_env::var_os(key)))
+            .collect();
+        for key in markers {
+            crate::env::remove_var(key);
+        }
         // Gateway routing ids carry deployment paths; the status line must not
         // print them verbatim when a readable name exists.
         assert_eq!(
@@ -107,9 +99,17 @@ mod tests {
             status_model("together_ai/revolut-ltd/large-1", None),
             "Large 1"
         );
-        // Known families keep their curated spelling.
+        // Known families keep their curated spelling, with the redundant
+        // `Claude ` prefix dropped because the provider fact states the vendor.
         assert_eq!(status_model("claude-opus-4-8", None), "Opus 4.8");
+        assert_eq!(status_model("claude-fable-5", None), "Fable 5");
         assert_eq!(status_model("gpt-5.1-codex-max", None), "GPT-5.1 Codex Max");
+        for (key, value) in previous {
+            match value {
+                Some(value) => crate::env::set_var(key, value),
+                None => crate::env::remove_var(key),
+            }
+        }
     }
 
     #[test]

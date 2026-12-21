@@ -126,11 +126,6 @@ fn picker_entry_pretty_name(entry: &crate::tui::PickerEntry) -> String {
         },
         None => (entry.name.as_str(), String::new()),
     };
-    if let Some(label) =
-        crate::tui::app::helpers::model_names::named_profile_model_display_label(base)
-    {
-        return format!("{label}{suffix}");
-    }
     // `entry.name` stays the wire id so selection keeps sending it; only the
     // visible text swaps. A configured `name` wins for any model.
     let provider = entry.active_option().map(|option| option.provider.as_str());

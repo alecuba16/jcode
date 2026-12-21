@@ -95,6 +95,7 @@ include!("tests/slash_command_boundaries.rs");
 include!("tests/prompt_history_cross_session.rs");
 include!("tests/ssh_remote.rs");
 include!("tests/model_persist_config.rs");
+include!("tests/model_names.rs");
 include!("tests/skill_startup.rs");
 include!("tests/serverless_local_resume.rs");
 include!("tests/mcp_server_names.rs");
@@ -1877,7 +1878,6 @@ fn current_release_server_history_is_not_deferred_by_client_check() {
 }
 
 include!("tests/clear_runtime_state.rs");
-
 include!("tests/kv_cache_provider_identity.rs");
 
 include!("tests/cache_retention_routes.rs");
