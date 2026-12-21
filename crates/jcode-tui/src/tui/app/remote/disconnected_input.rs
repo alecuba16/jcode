@@ -40,6 +40,11 @@ fn handle_disconnected_local_command(app: &mut App, trimmed: &str) -> bool {
 }
 
 fn queue_message_for_reconnect(app: &mut App) {
+    // A stray login token or chat key must never be queued for later send;
+    // consume it as an interception instead of treating it as a message.
+    if app.intercept_login_or_chat_key() {
+        return;
+    }
     input::promote_dropped_images(app);
     let trimmed = app.input.trim().to_string();
     if trimmed.is_empty() {

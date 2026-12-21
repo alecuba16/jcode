@@ -40,12 +40,24 @@ impl App {
     /// while the generic connectivity probe succeeds, so each forced wait
     /// consumes one attempt from the per-turn retry budget and returns `false`
     /// once it is spent. Offline probe re-waits (`force == false`) do not
-    /// consume attempts because no request was sent.
+    /// consume attempts because no request was sent. A forced wait follows a
+    /// real failed provider attempt, so it honors the configured base delay
+    /// like any other retry; offline probe re-waits keep the short fixed 5s
+    /// cadence so offline detection stays fast.
     pub(super) fn schedule_pending_remote_network_wait_with_force(
         &mut self,
         reason: &str,
         force: bool,
     ) -> bool {
+        if !self.effective_auto_retry_enabled() {
+            return false;
+        }
+        let max_attempts = self.effective_auto_retry_max_attempts();
+        let base_delay_secs = if force {
+            self.effective_auto_retry_base_delay_secs()
+        } else {
+            5
+        };
         let Some(pending) = self.rate_limit_pending_message.as_mut() else {
             self.log_recovery_event(
                 crate::logging::LogLevel::Warn,
@@ -55,7 +67,7 @@ impl App {
             return false;
         };
         if force {
-            if pending.retry_attempts >= Self::AUTO_RETRY_MAX_ATTEMPTS {
+            if pending.retry_attempts >= max_attempts {
                 self.log_recovery_event(
                     crate::logging::LogLevel::Warn,
                     "RECOVERY_NETWORK_WAIT_STOPPED",
@@ -79,8 +91,12 @@ impl App {
         }
 
         let plan = crate::network_retry::wait_plan();
-        let retry_at =
-            Instant::now() + Duration::from_secs(5 * u64::from(pending.retry_attempts.max(1)));
+        let retry_at = Instant::now()
+            + Duration::from_secs(
+                base_delay_secs
+                    .saturating_mul(u64::from(pending.retry_attempts.max(1)))
+                    .min(jcode_config_types::MAX_AUTO_RETRY_BACKOFF_SECS),
+            );
         pending.retry_at = Some(retry_at);
         self.rate_limit_reset = Some(retry_at);
         self.status = ProcessingStatus::WaitingForNetwork {

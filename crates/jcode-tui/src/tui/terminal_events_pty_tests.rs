@@ -240,6 +240,11 @@ fn run_theme_pty(scenario: &str) {
                     .write_all(b"\x1b]11;rgb:ffff/ffff/ffff\x07\x16\x1b[200~early\x1b[201~")
                     .unwrap();
             } else if seen == 1 {
+                // Ctrl+V must reach the child before the report: the child
+                // asserts it as the first event, then the applied report's
+                // synthetic Resize. Without it the Resize arrives first.
+                master.write_all(b"\x16").unwrap();
+                master.flush().unwrap();
                 // Split every byte, including immediately after ESC. The
                 // introducer (through "11;rgb:") arrives at 100 ms gaps so the
                 // whole prefix spans a second, well past the 250 ms stray

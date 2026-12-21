@@ -1889,6 +1889,20 @@ impl App {
             preview: false,
         };
 
+        // The rebuilt entries can reorder rows (refresh inserts new models at
+        // the top), so restoring `selected` positionally would silently move
+        // the user's selection onto a different model. Capture the selected
+        // entry's identity first, then re-find it after the rebuild.
+        let previous_selected_entry = self
+            .inline_interactive_state
+            .as_ref()
+            .filter(|previous| previous.kind == PickerKind::Model)
+            .and_then(|previous| {
+                let idx = previous.filtered.get(previous.selected)?;
+                let entry = previous.entries.get(*idx)?;
+                Some((entry.name.clone(), model_entry_saved_spec(entry)))
+            });
+
         if let Some(previous) = self.inline_interactive_state.take()
             && previous.kind == PickerKind::Model
         {
@@ -1908,6 +1922,14 @@ impl App {
             picker.column = previous.column.min(picker.max_navigable_column());
         }
         Self::apply_inline_interactive_filter(&mut picker);
+        if let Some((name, spec)) = previous_selected_entry
+            && let Some(position) = picker.filtered.iter().position(|&idx| {
+                picker.entries[idx].name == name
+                    && model_entry_saved_spec(&picker.entries[idx]) == spec
+            })
+        {
+            picker.selected = position;
+        }
         self.inline_interactive_state = Some(picker);
 
         if !preserve_input {

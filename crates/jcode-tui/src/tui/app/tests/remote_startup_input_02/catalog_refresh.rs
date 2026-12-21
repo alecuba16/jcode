@@ -129,8 +129,12 @@ fn test_catalog_rebuild_keeps_selected_model_identity() {
             .inline_interactive_state
             .as_ref()
             .expect("picker should be open");
-        // Highlight the second entry explicitly.
-        let second_name = picker.entries[1].name.clone();
+        // Highlight the second visible row explicitly. Effort expansion
+        // gives each model several `name (effort)` entries while `filtered`
+        // collapses them to one row per model, so index the visible rows,
+        // not `entries`.
+        assert!(picker.filtered.len() >= 2, "need at least two visible rows");
+        let second_name = picker.entries[picker.filtered[1]].name.clone();
         drop(picker);
         app.handle_inline_interactive_key(KeyCode::Down, KeyModifiers::empty())
             .unwrap();
