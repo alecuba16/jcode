@@ -403,6 +403,8 @@ fn overview_pin_command_persists_placement_choice() {
         crate::env::remove_var("JCODE_HOME");
     }
     crate::config::Config::invalidate_cache();
+}
+
 /// Indented @ mentions must keep their file suggestions: leading whitespace
 /// is trimmed before the mention check, so the cursor offset must shift by
 /// the same number of trimmed bytes (PR 1889 review, indented mentions).
@@ -426,4 +428,5 @@ fn indented_at_mention_still_suggests_files() {
     assert!(
         suggestions.iter().any(|(s, _)| s.contains("main.rs")),
         "indented mention must still produce file suggestions, got {suggestions:?}"
-    );}
+    );
+}

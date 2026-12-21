@@ -426,13 +426,14 @@ fn cache_extend_saves_preference_and_reset_survives_reload() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "[broken");
 }
 
-/// Behavioral tests for `/settings decisions` and `/settings decision-timeout`,
-/// driven through the real `App` dispatch path to cover what a user types.
+/// Behavioral tests for `/settings` toggles and timeouts, driven through the
+/// real `App` dispatch path to cover what a user types: show status, decisions
+/// and decision-timeout persistence, risk-gate on/off, and error handling.
 mod settings {
     use crate::tui::app::commands_dispatch::dispatch_local_command;
     use crate::tui::app::tests::create_test_app;
 
-    fn lock_shared_state() -> std::sync::MutexGuard<'static, ()> {
+    fn lock_shared_state() -> crate::storage::TestEnvGuard {
         crate::storage::lock_test_env()
     }
 
@@ -445,32 +446,38 @@ mod settings {
     }
 
     fn with_clean_config(body: impl FnOnce()) {
-        struct Restore;
+        struct Restore(Option<std::ffi::OsString>);
         impl Drop for Restore {
             fn drop(&mut self) {
-                let mut config = crate::config::Config::load();
-                config.features.decisions = true;
-                config.features.decision_timeout_secs = 0;
-                let _ = config.save();
+                match self.0.take() {
+                    Some(value) => crate::env::set_var("JCODE_HOME", value),
+                    None => crate::env::remove_var("JCODE_HOME"),
+                }
+                crate::config::Config::invalidate_cache();
             }
         }
         let _lock = lock_shared_state();
-        // create_test_app installs the isolated JCODE_HOME first; loading or
-        // saving config before that would write the developer's real
-        // ~/.jcode/config.toml when the test runs alone with JCODE_HOME unset.
-        let _home = create_test_app();
-        let _restore = Restore;
+        // Scope a throwaway home before the first load/save so these tests
+        // never touch the developer's real ~/.jcode/config.toml, even when
+        // run alone with JCODE_HOME unset. The TempDir local itself keeps
+        // the directory alive to the end of this scope.
+        let previous = jcode_env::var_os("JCODE_HOME");
+        let temp = tempfile::tempdir().unwrap();
+        crate::env::set_var("JCODE_HOME", temp.path());
+        crate::config::Config::invalidate_cache();
+        let _restore = Restore(previous);
         {
             let mut config = crate::config::Config::load();
             config.features.decisions = true;
             config.features.decision_timeout_secs = 0;
+            config.provider.risk_gate_enabled = true;
             let _ = config.save();
         }
         body();
     }
 
     #[test]
-    fn settings_show_displays_decisions_status() {
+    fn settings_show_displays_decisions_and_risk_gate_status() {
         with_clean_config(|| {
             let mut app = create_test_app();
             assert!(dispatch_local_command(&mut app, "/settings"));
@@ -482,6 +489,10 @@ mod settings {
             assert!(
                 output.contains("Decision Timeout ..... wait forever"),
                 "default timeout should read 'wait forever', got: {output}"
+            );
+            assert!(
+                output.contains("Risk Gate ..... enabled"),
+                "/settings should show 'Risk Gate ..... enabled', got: {output}"
             );
         });
     }
@@ -517,6 +528,42 @@ mod settings {
             assert!(
                 crate::config::Config::load().features.decisions,
                 "features.decisions should be true after /settings decisions on"
+            );
+        });
+    }
+
+    #[test]
+    fn settings_risk_gate_off_persists_and_reports() {
+        with_clean_config(|| {
+            let mut app = create_test_app();
+            assert!(dispatch_local_command(&mut app, "/settings risk-gate off"));
+            let output = last_message(&app);
+            assert!(
+                output.contains("disabled"),
+                "toggling off should report 'disabled', got: {output}"
+            );
+            assert!(
+                !crate::config::Config::load().provider.risk_gate_enabled,
+                "risk_gate_enabled should be false after /settings risk-gate off"
+            );
+        });
+    }
+
+    #[test]
+    fn settings_risk_gate_on_persists_and_reports() {
+        with_clean_config(|| {
+            // First disable, then re-enable
+            let mut app = create_test_app();
+            assert!(dispatch_local_command(&mut app, "/settings risk-gate off"));
+            assert!(dispatch_local_command(&mut app, "/settings risk-gate on"));
+            let output = last_message(&app);
+            assert!(
+                output.contains("enabled"),
+                "toggling on should report 'enabled', got: {output}"
+            );
+            assert!(
+                crate::config::Config::load().provider.risk_gate_enabled,
+                "risk_gate_enabled should be true after /settings risk-gate on"
             );
         });
     }
@@ -559,6 +606,22 @@ mod settings {
     }
 
     #[test]
+    fn settings_risk_gate_invalid_value_shows_usage() {
+        with_clean_config(|| {
+            let mut app = create_test_app();
+            assert!(dispatch_local_command(
+                &mut app,
+                "/settings risk-gate maybe"
+            ));
+            let output = last_message(&app);
+            assert!(
+                output.contains("Usage"),
+                "invalid value should show usage, got: {output}"
+            );
+        });
+    }
+
+    #[test]
     fn settings_decisions_invalid_value_shows_usage() {
         with_clean_config(|| {
             let mut app = create_test_app();
@@ -586,6 +649,19 @@ mod settings {
             assert!(
                 output.contains("Usage"),
                 "non-numeric timeout should show usage, got: {output}"
+            );
+        });
+    }
+
+    #[test]
+    fn settings_bare_risk_gate_shows_usage() {
+        with_clean_config(|| {
+            let mut app = create_test_app();
+            assert!(dispatch_local_command(&mut app, "/settings risk-gate"));
+            let output = last_message(&app);
+            assert!(
+                output.contains("Usage"),
+                "bare '/settings risk-gate' should show usage, got: {output}"
             );
         });
     }

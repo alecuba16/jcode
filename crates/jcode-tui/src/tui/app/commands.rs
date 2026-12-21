@@ -3506,6 +3506,13 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
             Some(raw) => raw.trim().parse::<u64>().unwrap_or(decision_timeout_saved),
             None => decision_timeout_saved,
         };
+        use crate::config::risk_gate;
+        let risk_saved = crate::config::Config::saved_risk_gate_enabled();
+        let risk_env_override = risk_gate::env_override_raw();
+        let risk_effective = match &risk_env_override {
+            Some(raw) => risk_gate::env_allows_gate(raw),
+            None => risk_saved,
+        };
         let mut msg = String::from("Settings:\n");
         msg.push_str(&format!(
             "\nDecision Chooser ..... {}\n",
@@ -3552,11 +3559,64 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
                 env
             ));
         }
+        msg.push_str(&format!(
+            "\nRisk Gate ..... {}\n",
+            if risk_effective {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        ));
+        msg.push_str(&format!(
+            "Saved default: {}\n",
+            if risk_saved { "enabled" } else { "disabled" }
+        ));
+        if let Some(env) = &risk_env_override {
+            msg.push_str(&format!(
+                "Env override (JCODE_RISK_GATE_ENABLED={}): active\n",
+                env
+            ));
+        }
 
         msg.push_str(
-            "\nUse /settings decisions on|off and /settings decision-timeout <secs|0> for the chooser.",
+            "\nUse /settings decisions on|off, /settings decision-timeout <secs|0>, and /settings risk-gate on|off.",
         );
         app.push_display_message(DisplayMessage::system(msg));
+        return true;
+    }
+
+    if let Some(value) = rest.strip_prefix("risk-gate ") {
+        let enabled = match value.trim().to_lowercase().as_str() {
+            "on" | "true" | "enable" | "enabled" | "1" => true,
+            "off" | "false" | "disable" | "disabled" | "0" => false,
+            _ => {
+                app.push_display_message(DisplayMessage::error(
+                    "Usage: /settings risk-gate on|off".to_string(),
+                ));
+                return true;
+            }
+        };
+        match crate::config::Config::set_risk_gate_enabled(enabled) {
+            Ok(()) => {
+                app.push_display_message(DisplayMessage::system(format!(
+                    "\u{2713} Risk Gate ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
+                    if enabled { "enabled" } else { "disabled" }
+                )));
+                app.set_status_notice(format!("Risk Gate: {}", if enabled { "on" } else { "off" }));
+            }
+            Err(error) => {
+                app.push_display_message(DisplayMessage::error(format!(
+                    "Failed to save risk gate setting: {error}"
+                )));
+            }
+        }
+        return true;
+    }
+
+    if rest == "risk-gate" {
+        app.push_display_message(DisplayMessage::error(
+            "Usage: /settings risk-gate on|off".to_string(),
+        ));
         return true;
     }
 
@@ -3574,7 +3634,7 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
         match crate::config::Config::set_decisions_enabled(enabled) {
             Ok(()) => {
                 app.push_display_message(DisplayMessage::system(format!(
-                    "✓ Decision Chooser ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
+                    "\u{2713} Decision Chooser ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
                     if enabled { "enabled" } else { "disabled" }
                 )));
                 app.set_status_notice(format!(
@@ -3613,7 +3673,7 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
                     format!("{}s", secs)
                 };
                 app.push_display_message(DisplayMessage::system(format!(
-                    "✓ Decision Timeout ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
+                    "\u{2713} Decision Timeout ..... {}\nSaved to config.toml. New sessions will inherit this setting.",
                     label
                 )));
                 app.set_status_notice(format!("Decision Timeout: {}", label));
@@ -3635,7 +3695,7 @@ fn handle_settings_command(app: &mut App, trimmed: &str) -> bool {
     }
 
     app.push_display_message(DisplayMessage::error(
-        "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>"
+        "Usage: /settings (show), /settings decisions on|off, /settings decision-timeout <secs|0>, /settings risk-gate on|off"
             .to_string(),
     ));
     true
@@ -3649,6 +3709,7 @@ pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
     if handle_theme_command(app, trimmed) {
         return true;
     }
+
     if handle_display_settings_command(app, trimmed) {
         return true;
     }
