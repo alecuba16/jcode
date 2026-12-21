@@ -33,6 +33,9 @@ fn model_switch_clears_only_the_switched_model_rejection() {
             initial_provider: Some(ActiveProvider::Claude),
             routes_memo: std::sync::Mutex::new(None),
             post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            cursor_acp: RwLock::new(None),
+            active_external: RwLock::new(None),
+            working_dir: RwLock::new(None),
         };
         provider.set_active_provider(ActiveProvider::Claude);
 
@@ -42,18 +45,21 @@ fn model_switch_clears_only_the_switched_model_rejection() {
         anthropic_stub
             .set_model(model)
             .expect("stub accepts its own catalog models");
-        super::image_capability::clear_image_input_overrides_for_provider(key);
+        jcode_provider_core::image_capability::clear_image_input_overrides_for_provider(key);
 
         // Both models carry a live rejection (e.g. recorded by other sessions).
         for rejected_model in [model, other_model] {
-            super::image_capability::record_image_input_rejection(
+            jcode_provider_core::image_capability::record_image_input_rejection(
                 Some(key),
                 rejected_model,
                 "model does not support image input",
             );
             assert!(
                 !provider.supports_image_input()
-                    || super::image_capability::image_input_rejected(key, rejected_model),
+                    || jcode_provider_core::image_capability::image_input_rejected(
+                        key,
+                        rejected_model
+                    ),
                 "precondition: {rejected_model} must be rejected before the switch"
             );
             anthropic_stub
@@ -69,14 +75,14 @@ fn model_switch_clears_only_the_switched_model_rejection() {
             .set_model("claude-opus-5")
             .expect("stub accepts its own model");
         assert!(
-            !super::image_capability::image_input_rejected(key, model),
+            !jcode_provider_core::image_capability::image_input_rejected(key, model),
             "switching away from a rejected model must clear its own override"
         );
         assert!(
-            super::image_capability::image_input_rejected(key, other_model),
+            jcode_provider_core::image_capability::image_input_rejected(key, other_model),
             "a switch on one model must not erase another model's rejection"
         );
 
-        super::image_capability::clear_image_input_overrides_for_provider(key);
+        jcode_provider_core::image_capability::clear_image_input_overrides_for_provider(key);
     });
 }

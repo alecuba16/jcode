@@ -15,14 +15,16 @@ pub fn named_profile_model_label(profile_id: &str, model_id: &str) -> Option<Str
         return None;
     }
     let profile = crate::config::config().providers.get(profile_id)?;
-    profile
+    let label = profile
         .models
         .iter()
         .find(|model| model.id.trim() == model_id)
-        .and_then(|model| model.name.as_deref())
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
-        .map(ToString::to_string)
+        .and_then(named_provider_model_label)?;
+    let label = label.trim();
+    if label.is_empty() {
+        return None;
+    }
+    Some(label.to_string())
 }
 
 /// Every named-provider model label keyed by profile id and wire id.
@@ -31,9 +33,7 @@ pub fn named_profile_model_labels() -> HashMap<(String, String), String> {
     let mut labels = HashMap::new();
     for (profile_id, profile) in crate::config::config().providers.iter() {
         for model in &profile.models {
-            let Some(label) = model
-                .name
-                .as_deref()
+            let Some(label) = named_provider_model_label(model)
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
             else {
@@ -47,6 +47,13 @@ pub fn named_profile_model_labels() -> HashMap<(String, String), String> {
         }
     }
     labels
+}
+
+/// Per-model label in either supported spelling: `display_name` (opencode
+/// parity, serde alias `name`) and `name` (alias `display-name`/`label`).
+/// Both spellings must resolve, so read whichever the config actually set.
+fn named_provider_model_label(model: &crate::config::NamedProviderModelConfig) -> Option<&str> {
+    model.display_name.as_deref().or(model.name.as_deref())
 }
 
 /// Config profile ids that could own the routes currently on screen.

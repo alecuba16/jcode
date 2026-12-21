@@ -1347,6 +1347,9 @@ fn recorded_rejection_overrides_supports_image_input() {
             initial_provider: Some(ActiveProvider::Claude),
             routes_memo: std::sync::Mutex::new(None),
             post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            cursor_acp: RwLock::new(None),
+            active_external: RwLock::new(None),
+            working_dir: RwLock::new(None),
         };
         provider.set_active_provider(ActiveProvider::Claude);
 
@@ -1358,7 +1361,7 @@ fn recorded_rejection_overrides_supports_image_input() {
         anthropic_stub
             .set_model(model)
             .expect("stub accepts its own catalog models");
-        super::image_capability::clear_image_input_overrides_for_provider(key);
+        jcode_provider_core::image_capability::clear_image_input_overrides_for_provider(key);
 
         // No rejection recorded: MultiProvider falls through to the runtime's
         // static answer (stub opted into image support -> true).
@@ -1366,12 +1369,14 @@ fn recorded_rejection_overrides_supports_image_input() {
 
         // Record a rejection for the exact (provider, model) pair; the
         // recorded rejection must override the runtime's static answer.
-        super::image_capability::record_image_input_rejection(
+        jcode_provider_core::image_capability::record_image_input_rejection(
             Some(key),
             model,
             "model does not support image input",
         );
-        assert!(super::image_capability::image_input_rejected(key, model));
+        assert!(jcode_provider_core::image_capability::image_input_rejected(
+            key, model
+        ));
         assert!(
             !provider.supports_image_input(),
             "a recorded rejection must override the runtime's static image support"
@@ -1390,7 +1395,7 @@ fn recorded_rejection_overrides_supports_image_input() {
             "a failed model switch must not clear the runtime image-input rejection"
         );
         assert!(
-            super::image_capability::image_input_rejected(key, model),
+            jcode_provider_core::image_capability::image_input_rejected(key, model),
             "rejection record must survive a failed model switch"
         );
 
@@ -1400,7 +1405,7 @@ fn recorded_rejection_overrides_supports_image_input() {
             .set_model("claude-opus-5")
             .expect("stub accepts its own model");
         assert!(
-            !super::image_capability::image_input_rejected(key, model),
+            !jcode_provider_core::image_capability::image_input_rejected(key, model),
             "a successful model switch must clear the provider's image-input overrides"
         );
         assert!(
@@ -1441,6 +1446,9 @@ fn fork_preserves_recorded_image_rejections() {
             initial_provider: Some(ActiveProvider::Claude),
             routes_memo: std::sync::Mutex::new(None),
             post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            cursor_acp: RwLock::new(None),
+            active_external: RwLock::new(None),
+            working_dir: RwLock::new(None),
         };
         provider.set_active_provider(ActiveProvider::Claude);
 
@@ -1449,8 +1457,8 @@ fn fork_preserves_recorded_image_rejections() {
         anthropic_stub
             .set_model(model)
             .expect("stub accepts its own catalog models");
-        super::image_capability::clear_image_input_overrides_for_provider(key);
-        super::image_capability::record_image_input_rejection(
+        jcode_provider_core::image_capability::clear_image_input_overrides_for_provider(key);
+        jcode_provider_core::image_capability::record_image_input_rejection(
             Some(key),
             model,
             "model does not support image input",
@@ -1462,7 +1470,7 @@ fn fork_preserves_recorded_image_rejections() {
 
         let forked = provider.fork();
         assert!(
-            super::image_capability::image_input_rejected(key, model),
+            jcode_provider_core::image_capability::image_input_rejected(key, model),
             "forking for a helper must not clear the main session's recorded rejection"
         );
         assert!(
@@ -1555,6 +1563,9 @@ fn image_modality_rejection_is_retried_with_filtered_messages() {
             initial_provider: Some(ActiveProvider::Claude),
             routes_memo: std::sync::Mutex::new(None),
             post_auth_refreshes_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            cursor_acp: RwLock::new(None),
+            active_external: RwLock::new(None),
+            working_dir: RwLock::new(None),
         };
         *provider
             .anthropic
@@ -1562,7 +1573,10 @@ fn image_modality_rejection_is_retried_with_filtered_messages() {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(stub.clone() as Arc<dyn Provider>);
         let claude_key = jcode_provider_core::provider_key(ActiveProvider::Claude);
-        super::image_capability::clear_image_input_override_for_model(claude_key, &stub.model());
+        jcode_provider_core::image_capability::clear_image_input_override_for_model(
+            claude_key,
+            &stub.model(),
+        );
         let messages = vec![Message {
             role: Role::User,
             content: vec![
@@ -1605,7 +1619,7 @@ fn image_modality_rejection_is_retried_with_filtered_messages() {
             "first call rejects, filtered retry succeeds on the same provider"
         );
         assert!(
-            super::image_capability::image_input_rejected(
+            jcode_provider_core::image_capability::image_input_rejected(
                 jcode_provider_core::provider_key(ActiveProvider::Claude),
                 "stub-model"
             ),

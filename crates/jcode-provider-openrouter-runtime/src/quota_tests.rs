@@ -102,13 +102,18 @@ async fn mock_chat(
                 auth,
                 false,
                 HeaderMap::new(),
-                "test".into(),
+                std::sync::Arc::new(std::collections::BTreeMap::new()),
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    jcode_base::provider_catalog::RandomHeaderRotation::default(),
+                )),
+                "test".to_string(),
                 request,
                 false,
                 tx,
                 pin,
                 "test/model".into(),
                 false,
+                "openrouter::quota-tests".to_string(),
                 None,
             )
             .await;
