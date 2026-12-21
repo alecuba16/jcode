@@ -357,3 +357,7 @@ fn session_info_json(session: &ListedSession) -> Value {
     );
     Value::Object(info)
 }
+
+#[cfg(test)]
+#[path = "session_list_tests.rs"]
+mod session_list_tests;
