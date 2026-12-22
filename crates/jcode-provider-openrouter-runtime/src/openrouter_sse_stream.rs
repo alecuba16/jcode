@@ -163,9 +163,6 @@ fn http_status_hint(status: u16, api_base: &str, model: &str, body: &str) -> &'s
         404 if !is_local => {
             "Hint: the endpoint or model was not found. Check that the base URL includes the API version (usually /v1) and that the model exists on the provider."
         }
-        429 if !is_local => {
-            "Hint: the provider rate limited the request (HTTP 429). Check the response headers and body above for the reason or retry window."
-        }
         // The provider answered, so this is server-side overload or failure,
         // not connectivity (#1596). These are retried before surfacing.
         500..=599 if !is_local => {

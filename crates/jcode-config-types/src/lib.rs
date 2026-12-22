@@ -669,8 +669,16 @@ pub struct NamedProviderModelConfig {
     )]
     pub reasoning_effort: Option<String>,
     /// Human-friendly display name shown in the `/model` picker instead of the
-    /// raw model id. Mirrors opencode's per-model `name` field.
-    #[serde(default, alias = "name", skip_serializing_if = "Option::is_none")]
+    /// raw model id. Mirrors opencode's per-model `name` field. Purely cosmetic:
+    /// requests still send `id`, and filtering matches both spellings. All
+    /// spellings are aliases of this one field.
+    #[serde(
+        default,
+        alias = "name",
+        alias = "display-name",
+        alias = "label",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
     #[serde(
         default,
@@ -707,15 +715,6 @@ pub struct NamedProviderModelConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_map: Option<ReasoningEffortMapConfig>,
-    /// Short label shown in the model picker instead of the raw id. Purely
-    /// cosmetic: requests still send `id`, and filtering matches both spellings.
-    #[serde(
-        default,
-        alias = "display-name",
-        alias = "label",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

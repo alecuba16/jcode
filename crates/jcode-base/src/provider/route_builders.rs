@@ -49,11 +49,10 @@ pub fn named_profile_model_labels() -> HashMap<(String, String), String> {
     labels
 }
 
-/// Per-model label in either supported spelling: `display_name` (opencode
-/// parity, serde alias `name`) and `name` (alias `display-name`/`label`).
-/// Both spellings must resolve, so read whichever the config actually set.
+/// Per-model label from the profile's models. `name`, `display-name` and
+/// `label` are serde aliases of the same field.
 fn named_provider_model_label(model: &crate::config::NamedProviderModelConfig) -> Option<&str> {
-    model.display_name.as_deref().or(model.name.as_deref())
+    model.display_name.as_deref()
 }
 
 /// Config profile ids that could own the routes currently on screen.

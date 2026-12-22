@@ -24,7 +24,7 @@ fn video_input_respects_live_and_persisted_modalities_across_model_switches() {
         ]}"#,
     )
     .unwrap();
-    save_disk_cache_with_source(&models, Some(DEFAULT_API_BASE));
+    jcode_provider_openrouter::save_disk_cache_with_source(&models, Some(DEFAULT_API_BASE));
     provider.set_model("vendor/future-2099").unwrap();
     assert!(provider.supports_video_input());
     assert!(!provider.supports_image_input());

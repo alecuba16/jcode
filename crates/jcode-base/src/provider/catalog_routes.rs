@@ -830,9 +830,8 @@ fn named_provider_profile_routes(
                 return (String::new(), (None, None));
             }
             let display = model
-                .name
+                .display_name
                 .as_deref()
-                .or(model.display_name.as_deref())
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .map(ToString::to_string);
