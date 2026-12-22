@@ -1,7 +1,7 @@
 {
-  "total": 4044,
+  "total": 4046,
   "totals_by_pattern": {
-    "dot_ok": 1732,
+    "dot_ok": 1734,
     "let_underscore": 1321,
     "unwrap_or_default": 991
   },
@@ -317,7 +317,7 @@
       "unwrap_or_default": 1
     },
     "crates/jcode-app-core/src/server/hosted_reopen.rs": {
-      "dot_ok": 2,
+      "dot_ok": 4,
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
