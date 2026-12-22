@@ -116,10 +116,7 @@ pub(crate) fn section_heights(data: &InfoWidgetData, inner_width: u16) -> Sectio
                 compact_background_summary_height(data),
                 Some(Flag::Background),
             ),
-            (
-                compact_mcp_height(data, inner_width),
-                Some(Flag::Mcp),
-            ),
+            (compact_mcp_height(data, inner_width), Some(Flag::Mcp)),
             (compact_service_tier_height(data), None),
             (compact_usage_height(data), Some(Flag::Usage)),
             (compact_compaction_height(data), Some(Flag::Compaction)),
@@ -310,8 +307,7 @@ fn compact_usage_height(data: &InfoWidgetData) -> u16 {
         // `render_usage_compact` draws the caveat row first for partial or
         // unpriced reports, so the usage section always owns at least one
         // row for a cost-based provider that should render at all.
-        return u16::from(info.token_caveat().is_some())
-            + u16::from(info.available);
+        return u16::from(info.token_caveat().is_some()) + u16::from(info.available);
     }
     if matches!(info.provider, super::info_widget::UsageProvider::Copilot) {
         return 1;
@@ -490,7 +486,10 @@ mod tests {
         // Narrow widget: neither the full nor the compact joined line fits,
         // so the renderer falls back to a header plus one row per server.
         let narrow = compute_page_layout(&data, 20, 10);
-        assert_eq!(narrow.max_page_height, 4, "model(1) + mcp header + 2 servers = 4");
+        assert_eq!(
+            narrow.max_page_height, 4,
+            "model(1) + mcp header + 2 servers = 4"
+        );
     }
 
     #[test]
