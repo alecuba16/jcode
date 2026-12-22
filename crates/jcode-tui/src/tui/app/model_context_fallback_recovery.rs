@@ -2,6 +2,28 @@
 
 use super::*;
 
+fn hosted_unknown_notice(reason: &str) -> Option<&'static str> {
+    use crate::network_retry::{HostedTurnStop::Unknown, hosted_turn_stop};
+    use crate::serverless_client::{UNKNOWN_TOOL_OUTCOME, UNVERIFIED};
+    let message = reason.trim();
+    match message.strip_prefix("Stream error: ").unwrap_or(message) {
+        UNVERIFIED => Some("Last turn unverified. Reopen the original chat. Nothing resent."),
+        UNKNOWN_TOOL_OUTCOME => {
+            Some("No tool result. Check the original workspace before continuing.")
+        }
+        _ if hosted_result_unconfirmed(reason) => Some(
+            "Could not confirm the hosted turn’s result. It may still be running or already finished. Check the session before resending. Jcode did not resend your prompt.",
+        ),
+        // Only a local receipt can supply an acknowledgement command.
+        _ if message.contains("/acknowledge-turn")
+            && matches!(hosted_turn_stop(message), Some(Unknown)) =>
+        {
+            Some("Turn outcome unknown. Check the workspace and reopen the original chat.")
+        }
+        _ => None,
+    }
+}
+
 // Older daemons append transport details, including private session URLs.
 // Match only result transport failures, not uncertain tool receipts.
 fn hosted_result_unconfirmed(reason: &str) -> bool {
@@ -166,8 +188,8 @@ impl App {
         if crate::network_retry::committed_hosted_quota_error(reason) {
             return Self::HOSTED_COMMITTED_QUOTA_NOTICE.into();
         }
-        if hosted_result_unconfirmed(reason) {
-            return "Could not confirm the hosted turn’s result. It may still be running or already finished. Check the session before resending. Jcode did not resend your prompt.".into();
+        if let Some(notice) = hosted_unknown_notice(reason) {
+            return notice.into();
         }
         super::helpers::rate_limit_parse::compact_provider_failure(reason)
     }
@@ -189,6 +211,7 @@ impl App {
         &mut self,
         stop: Option<crate::network_retry::HostedTurnStop>,
         cause: &str,
+        unknown_explained: bool,
     ) {
         use crate::network_retry::{HostedTurnStop::*, SERVERLESS_RECONNECT_EXHAUSTED};
         self.stop_turn_resend();
@@ -208,8 +231,8 @@ impl App {
             Some(RetryBudget) => {
                 "The runtime retried the provider. Check completed tools before resending the turn."
             }
-            // The compact error already includes the resend warning.
-            Some(Unknown) if hosted_result_unconfirmed(cause) => return,
+            // The local receipt or compact error already explains the stop.
+            Some(Unknown) if unknown_explained || hosted_unknown_notice(cause).is_some() => return,
             Some(Unknown) => {
                 "The action may still be running or may have completed. Check the session and verify its effects before resending. Nothing was retried automatically."
             }
