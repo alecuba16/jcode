@@ -5053,6 +5053,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "two-face",
+ "unicode-segmentation",
  "unicode-width",
  "wait-timeout",
 ]
