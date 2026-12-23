@@ -69,7 +69,7 @@
     "crates/jcode-provider-openrouter-runtime/src/openrouter_sse_stream.rs": 1251,
     "crates/jcode-render-core/src/math.rs": 1235,
     "crates/jcode-sdk/src/client.rs": 1694,
-    "crates/jcode-serverless/src/gateway.rs": 1742,
+    "crates/jcode-serverless/src/gateway.rs": 1763,
     "crates/jcode-serverless/src/gateway/turns.rs": 1393,
     "crates/jcode-setup-hints/src/lib.rs": 2635,
     "crates/jcode-telemetry-core/src/lib.rs": 2612,
@@ -128,7 +128,7 @@
     "src/cli/dispatch.rs": 1440,
     "src/cli/provider_init.rs": 1882,
     "src/cli/ssh_transport.rs": 1278,
-    "crates/jcode-serverless/src/gateway/cancellation.rs": 1221,
+    "crates/jcode-serverless/src/gateway/cancellation.rs": 1256,
     "crates/jcode-app-core/src/serverless_client/exec_worker.rs": 1329,
     "crates/jcode-app-core/src/tool/remote_exec.rs": 1208
   },

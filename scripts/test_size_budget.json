@@ -26,7 +26,7 @@
     "crates/jcode-provider-openrouter-runtime/src/openrouter_tests.rs": 4829,
     "crates/jcode-provider-openrouter-runtime/src/openrouter_tests/per_model_extra_body_tests.rs": 1333,
     "crates/jcode-telemetry-core/src/tests.rs": 1734,
-    "crates/jcode-tui-markdown/src/markdown_tests/cases/rendering.rs": 1236,
+    "crates/jcode-tui-markdown/src/markdown_tests/cases/rendering.rs": 1295,
     "crates/jcode-tui/src/tui/app/commands_cloud_tests.rs": 1288,
     "crates/jcode-tui/src/tui/app/decision_tests.rs": 1303,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1310,
