@@ -60,6 +60,12 @@ fn queue_message_for_reconnect(app: &mut App) {
     }
 
     let prepared = input::take_prepared_input(app);
+    // The watcher may finish before History arrives. Once a receipt was
+    // known to be unresolved, never promote this offline Enter to a send.
+    if let Some(notice) = app.hosted_input_block() {
+        app.hold_deferred_hosted_input(prepared, notice);
+        return;
+    }
     input::stage_queued_input(app, prepared);
     if crate::tui::is_ssh_remote() {
         crate::tui::request_immediate_ssh_reconnect();
@@ -86,6 +92,9 @@ pub(in crate::tui::app) fn handle_disconnected_key_event(
     app: &mut App,
     event: KeyEvent,
 ) -> Result<()> {
+    if super::ignore_hosted_enter_repeat(app, &event) {
+        return Ok(());
+    }
     handle_disconnected_key_internal(
         app,
         event.code,
