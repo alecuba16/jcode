@@ -189,6 +189,7 @@ fn take_remote_draft(app: &mut App, remote: &RemoteConnection) -> Option<input::
 pub(in crate::tui::app) async fn submit_remote_enter_input(
     app: &mut App,
     remote: &mut RemoteConnection,
+    terminal_enter: bool,
 ) -> Result<()> {
     if app.activate_picker_from_preview() {
         return Ok(());
@@ -211,7 +212,7 @@ pub(in crate::tui::app) async fn submit_remote_enter_input(
         let Some(prepared) = take_remote_draft(app, remote) else {
             return Ok(());
         };
-        return submit_prepared_remote_enter_input(app, remote, prepared).await;
+        return submit_prepared_remote_enter_input(app, remote, prepared, terminal_enter).await;
     }
     Ok(())
 }
@@ -222,9 +223,10 @@ pub(in crate::tui::app) async fn submit_prepared_remote_enter_input(
     app: &mut App,
     remote: &mut RemoteConnection,
     prepared: input::PreparedInput,
+    terminal_enter: bool,
 ) -> Result<()> {
     let mut action = None;
-    dispatch_prepared(app, remote, prepared, &mut action).await?;
+    dispatch_prepared(app, remote, prepared, &mut action, terminal_enter).await?;
     if let Some(action) = action {
         app.note_client_action(action);
     }
@@ -253,6 +255,7 @@ async fn dispatch_prepared(
     remote: &mut RemoteConnection,
     prepared: input::PreparedInput,
     action: &mut Option<crate::serverless::gateway::client_view::Action>,
+    terminal_enter: bool,
 ) -> Result<()> {
     {
         if !prepared.images.is_empty()
@@ -1737,7 +1740,22 @@ async fn dispatch_prepared(
         }
 
         match app.send_action(false) {
-            SendAction::Submit => submit_prepared_remote_input(app, remote, prepared).await?,
+            SendAction::Submit => {
+                // Scope the check to this key press and this chat, never to the
+                // next send (which could be a timer, a retry or another tab).
+                let reconcile_turn = remote.session_id().and_then(|session| {
+                    if terminal_enter
+                        && !app.submit_input_on_startup
+                        && server_events::hosted_viewer(app, remote, session)
+                    {
+                        crate::serverless_client::pending_turn_id(session)
+                    } else {
+                        None
+                    }
+                });
+                input_dispatch::submit_with_receipt_check(app, remote, prepared, reconcile_turn)
+                    .await?;
+            }
             SendAction::Queue => {
                 queue_prepared_remote_input(app, prepared);
             }

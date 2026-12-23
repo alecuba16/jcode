@@ -659,7 +659,7 @@ impl RemoteConnection {
         system_reminder: Option<String>,
         active_skill: Option<String>,
     ) -> Result<u64> {
-        self.send_message_with_origin(content, images, system_reminder, active_skill, false)
+        self.send_message_with_origin(content, images, system_reminder, active_skill, false, None)
             .await
     }
 
@@ -670,6 +670,7 @@ impl RemoteConnection {
         system_reminder: Option<String>,
         active_skill: Option<String>,
         jarvis_voice: bool,
+        reconcile_turn: Option<String>,
     ) -> Result<u64> {
         // Output token usage snapshots are cumulative within a single API call.
         // Reset per-call watermark before sending the next user request.
@@ -684,6 +685,7 @@ impl RemoteConnection {
             system_reminder,
             active_skill,
             no_reply: false,
+            reconcile_turn,
         };
         self.next_request_id += 1;
         self.send_request(request).await?;
