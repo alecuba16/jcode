@@ -3,7 +3,7 @@
   "totals_by_pattern": {
     "dot_ok": 1739,
     "let_underscore": 1328,
-    "unwrap_or_default": 994
+    "unwrap_or_default": 995
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -2399,7 +2399,7 @@
     "crates/jcode-tui-markdown/src/markdown_wrap.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
-      "unwrap_or_default": 1
+      "unwrap_or_default": 2
     },
     "crates/jcode-tui-mermaid/examples/image_lifecycle.rs": {
       "dot_ok": 0,

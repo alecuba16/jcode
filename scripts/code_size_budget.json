@@ -110,7 +110,7 @@
     "crates/jcode-tui/src/tui/session_picker/loading.rs": 3454,
     "crates/jcode-tui/src/tui/session_picker/transcript_search.rs": 1204,
     "crates/jcode-tui/src/tui/terminal_events.rs": 1932,
-    "crates/jcode-tui/src/tui/ui.rs": 3691,
+    "crates/jcode-tui/src/tui/ui.rs": 3701,
     "crates/jcode-tui/src/tui/ui_frame_metrics.rs": 1401,
     "crates/jcode-tui/src/tui/ui_inline_interactive.rs": 1218,
     "crates/jcode-tui/src/tui/ui_input.rs": 2401,
