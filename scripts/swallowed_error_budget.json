@@ -1,8 +1,8 @@
 {
-  "total": 4074,
+  "total": 4077,
   "totals_by_pattern": {
-    "dot_ok": 1744,
-    "let_underscore": 1333,
+    "dot_ok": 1745,
+    "let_underscore": 1335,
     "unwrap_or_default": 997
   },
   "tracked_files": {
@@ -563,7 +563,7 @@
     },
     "crates/jcode-app-core/src/tool/codemode.rs": {
       "dot_ok": 3,
-      "let_underscore": 3,
+      "let_underscore": 4,
       "unwrap_or_default": 2
     },
     "crates/jcode-app-core/src/tool/communicate.rs": {
@@ -3509,6 +3509,16 @@
     "crates/jcode-app-core/src/serverless_client/handoff.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-app-core/src/serverless_client/cancellation.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "src/cli/commands/run_interrupt.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     }
   },
