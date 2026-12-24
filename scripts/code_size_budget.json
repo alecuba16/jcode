@@ -130,7 +130,7 @@
     "src/cli/ssh_transport.rs": 1278,
     "crates/jcode-serverless/src/gateway/cancellation.rs": 1383,
     "crates/jcode-app-core/src/serverless_client/exec_worker.rs": 1329,
-    "crates/jcode-app-core/src/tool/remote_exec.rs": 1340
+    "crates/jcode-app-core/src/tool/remote_exec.rs": 1353
   },
   "version": 1
 }
