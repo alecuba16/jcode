@@ -97,18 +97,24 @@ pub(crate) use routing::{
 /// [`Provider::complete_simple`] on providers without a sidecar HTTP client.
 static ACTIVE_PROVIDER: RwLock<Option<Arc<dyn Provider>>> = RwLock::new(None);
 
-/// Pick the newest usable Bedrock flagship from `routes`, if it should replace
-/// the placeholder default. Pure so it can be tested without AWS.
-///
-/// Only the placeholder is ever replaced, and only by a strictly newer
-/// frontier release; older or unparseable candidates keep the current model.
-fn bedrock_promoted_default(current: &str, routes: &[ModelRoute]) -> Option<String> {
+/// The provider rechecks pin and first-request state when it applies the
+/// winner. An earlier automatic choice can still follow a live refresh.
+/// The placeholder is only ever replaced by a strictly newer frontier
+/// release; older or unparseable candidates keep the current model.
+fn bedrock_promoted_default(
+    current: &str,
+    routes: &[ModelRoute],
+    region: Option<&str>,
+) -> Option<String> {
     if current != bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL {
         return None;
     }
     let usable: Vec<&str> = routes
         .iter()
-        .filter(|route| route.available)
+        .filter(|route| {
+            route.available
+                && bedrock::BedrockProvider::is_default_model_eligible(&route.model, region)
+        })
         .map(|route| route.model.as_str())
         .collect();
     let best = crate::auth::lifecycle::preferred_model_for_provider("bedrock", &usable)
@@ -125,7 +131,10 @@ fn promote_bedrock_placeholder_default(bedrock: &bedrock::BedrockProvider) {
     if !bedrock.has_catalog() {
         return;
     }
-    if let Some(best) = bedrock_promoted_default(&bedrock.model(), &bedrock.model_routes()) {
+    let region = bedrock::BedrockProvider::configured_region();
+    if let Some(best) =
+        bedrock_promoted_default(&bedrock.model(), &bedrock.model_routes(), region.as_deref())
+    {
         bedrock.replace_placeholder_default_model(&best);
     }
 }
@@ -1868,6 +1877,13 @@ impl MultiProvider {
             ActiveProvider::Cursor => "cursor",
             ActiveProvider::Bedrock => "bedrock",
             ActiveProvider::OpenRouter => {
+                if ProviderRegistry::new(self)
+                    .active_compatible_profile_id()
+                    .as_deref()
+                    == Some(GROK_BUILD_PROFILE_ID)
+                {
+                    return grok_build_model_spec(current_model);
+                }
                 if let Some(openrouter) = self.active_openrouter_execution_provider()
                     && let Some((_provider, api_method, _detail)) =
                         openrouter.direct_openai_compatible_route_parts()
@@ -2057,7 +2073,7 @@ impl Provider for MultiProvider {
             ActiveProvider::Copilot => self
                 .copilot_provider()
                 .map(|o| o.model())
-                .unwrap_or_else(|| "claude-sonnet-4".to_string()),
+                .unwrap_or_else(|| copilot::DEFAULT_MODEL.to_owned()),
             ActiveProvider::Antigravity => self
                 .antigravity_provider()
                 .map(|o| o.model())
@@ -2065,19 +2081,21 @@ impl Provider for MultiProvider {
             ActiveProvider::Gemini => self
                 .gemini_provider()
                 .map(|o| o.model())
-                .unwrap_or_else(|| "gemini-2.5-pro".to_string()),
+                .unwrap_or_else(|| gemini::DEFAULT_MODEL.to_owned()),
             ActiveProvider::Cursor => self
                 .cursor_provider()
                 .map(|o| o.model())
-                .unwrap_or_else(|| "composer-2.5".to_string()),
+                .unwrap_or_else(|| cursor::DEFAULT_MODEL.to_owned()),
             ActiveProvider::Bedrock => self
                 .bedrock_provider()
                 .map(|o| o.model())
-                .unwrap_or_else(|| "anthropic.claude-3-5-sonnet-20241022-v2:0".to_string()),
+                .unwrap_or_else(|| bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL.to_owned()),
             ActiveProvider::OpenRouter => self
                 .active_openrouter_execution_provider()
                 .map(|o| o.model())
-                .unwrap_or_else(|| "anthropic/claude-sonnet-4".to_string()),
+                .unwrap_or_else(|| {
+                    jcode_provider_core::models::DEFAULT_OPENROUTER_MODEL.to_owned()
+                }),
         }
     }
 
@@ -2498,7 +2516,9 @@ impl Provider for MultiProvider {
 
     fn set_onboarding_route(&self, selection: &RouteSelection) -> Result<()> {
         if selection.runtime_key != RuntimeKey::Copilot {
-            return self.set_route_selection(selection);
+            self.set_route_selection(selection)?;
+            self.mark_catalog_default_for(&selection.model);
+            return Ok(());
         }
         self.reconcile_auth_if_provider_missing(ActiveProvider::Copilot);
         self.copilot_provider()
@@ -2506,6 +2526,17 @@ impl Provider for MultiProvider {
             .set_onboarding_route(selection)?;
         self.set_active_provider(ActiveProvider::Copilot);
         Ok(())
+    }
+
+    fn catalog_default_pending(&self) -> bool {
+        self.active_execution_provider()
+            .is_some_and(|p| p.catalog_default_pending())
+    }
+
+    fn mark_catalog_default_for(&self, model: &str) {
+        if let Some(provider) = self.active_execution_provider() {
+            provider.mark_catalog_default_for(model);
+        }
     }
 
     fn automatic_model_fallback(&self) -> bool {
@@ -3188,7 +3219,6 @@ impl Provider for MultiProvider {
 
     fn fork(&self) -> Arc<dyn Provider> {
         let fork_start = std::time::Instant::now();
-        let current_model = self.model();
         let active = self.active_provider();
 
         let mut lap = std::time::Instant::now();
@@ -3197,38 +3227,19 @@ impl Provider for MultiProvider {
             laps.push((name, lap.elapsed().as_millis()));
             lap = std::time::Instant::now();
         };
+        // Ordinary forks inherit the exact credential and model intent. A new
+        // constructor reads process-global auth, and replaying the model
+        // through a setter would turn a provisional selection into a pin.
         mark("model_active", &mut laps);
         let anthropic = self.anthropic_provider().map(|p| p.fork());
         mark("anthropic", &mut laps);
-        let openai = if self.openai_provider().is_some() {
-            external::instantiate_expected_external_provider(external::OPENAI_RUNTIME)
-        } else {
-            None
-        };
+        let openai = self.openai_provider().map(|p| p.fork());
         mark("openai", &mut laps);
         let copilot_api = self.copilot_provider().map(fork_shared_model_runtime);
-        let antigravity_provider = self
-            .antigravity
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        let gemini_provider = self
-            .gemini
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-            .map(fork_shared_model_runtime);
+        let antigravity_provider = self.antigravity_provider().map(|p| p.fork());
+        let gemini_provider = self.gemini_provider().map(fork_shared_model_runtime);
         mark("copy", &mut laps);
-        let cursor_provider = if self
-            .cursor
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
-        {
-            external::instantiate_expected_external_provider(external::CURSOR_RUNTIME)
-        } else {
-            None
-        };
+        let cursor_provider = self.cursor_provider().map(|p| p.fork());
         mark("cursor", &mut laps);
         let cursor_acp_provider = self
             .cursor_acp
@@ -3236,15 +3247,19 @@ impl Provider for MultiProvider {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .map(|p| p.fork());
-        let bedrock_provider = if self.bedrock_provider().is_some() {
-            Some(Arc::new(new_bedrock_provider()))
-        } else {
-            None
-        };
+        let bedrock_provider = self.bedrock_provider().map(|p| Arc::new(p.fork_provider()));
         mark("bedrock", &mut laps);
+        // Recreating these from the process-wide active profile can switch
+        // credentials. Keep each transport's catalog, selection and namespace.
         let openrouter = self.openrouter_provider().map(|p| p.fork());
-        let (openai_compatible_profiles, active_openai_compatible_profile) =
-            ProviderRegistry::new(self).fork_compatible_profiles();
+        let profiles = self
+            .openai_compatible_profiles
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|(id, p)| (id.clone(), p.fork()))
+            .collect();
+        let active_profile = ProviderRegistry::new(self).active_compatible_profile_id();
 
         mark("openrouter", &mut laps);
         let provider = Self {
@@ -3257,8 +3272,8 @@ impl Provider for MultiProvider {
             cursor_acp: RwLock::new(cursor_acp_provider),
             bedrock: RwLock::new(bedrock_provider),
             openrouter: RwLock::new(openrouter),
-            openai_compatible_profiles: RwLock::new(openai_compatible_profiles),
-            active_openai_compatible_profile: RwLock::new(active_openai_compatible_profile),
+            openai_compatible_profiles: RwLock::new(profiles),
+            active_openai_compatible_profile: RwLock::new(active_profile),
             session_id: RwLock::new(self.bound_session_id()),
             working_dir: RwLock::new(self.bound_working_dir()),
             active: RwLock::new(active),
@@ -3277,22 +3292,14 @@ impl Provider for MultiProvider {
         provider.spawn_openai_catalog_refresh_if_needed();
         provider.spawn_cursor_acp_catalog_refresh_if_needed();
         let catalog_ms = catalog_start.elapsed().as_millis();
-        let set_model_start = std::time::Instant::now();
-        // Copilot's fork already copied its pin or automatic selection. Replaying
-        // its current model would turn a temporary offline default into a pin.
-        if active != ActiveProvider::Copilot {
-            let switch_request = self.fork_model_switch_request(active, &current_model);
-            let _ = provider.set_model(&switch_request);
-        }
         crate::logging::info(&format!(
-            "[TIMING] provider fork: runtimes={}ms ({}), catalog_spawn={}ms, set_model={}ms, total={}ms",
+            "[TIMING] provider fork: runtimes={}ms ({}), catalog_spawn={}ms, total={}ms",
             runtimes_ms,
             laps.iter()
                 .map(|(name, ms)| format!("{name}={ms}"))
                 .collect::<Vec<_>>()
                 .join(" "),
             catalog_ms,
-            set_model_start.elapsed().as_millis(),
             fork_start.elapsed().as_millis()
         ));
         Arc::new(provider)
@@ -3313,17 +3320,27 @@ impl Provider for MultiProvider {
             provider.set_working_dir(&working_dir);
         }
 
-        // An explicit CLI initial provider/model remains the starting selection
-        // for new sessions, while each session can switch freely afterward.
+        // A provider-only CLI flag fixes the login, not the model that happened
+        // to be available when the daemon started. Keep the freshly ranked
+        // model only on that exact route. Explicit model flags still replay.
         if self.initial_provider.is_some() && !self.automatic_model_fallback() {
             let active = self.active_provider();
             let current_model = self.model();
             let switch_request = self.fork_model_switch_request(active, &current_model);
-            if let Err(error) = provider.set_model(&switch_request) {
-                crate::logging::warn(&format!(
+            let automatic = self.catalog_default_pending();
+            if automatic
+                && active == provider.active_provider()
+                && switch_request == provider.fork_model_switch_request(active, &current_model)
+            {
+                return Arc::new(provider);
+            }
+            match provider.set_model(&switch_request) {
+                Ok(()) if automatic => provider.mark_catalog_default_for(&current_model),
+                Ok(()) => (),
+                Err(error) => crate::logging::warn(&format!(
                     "Failed to preserve initial provider model '{}' for new session: {}",
                     switch_request, error
-                ));
+                )),
             }
         }
 
@@ -3399,9 +3416,13 @@ mod bedrock_placeholder_default_tests {
             route("amazon.nova-pro-v1:0", true),
         ];
         assert_eq!(
-            bedrock_promoted_default(bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL, &routes)
-                .as_deref(),
-            Some("anthropic.claude-opus-6-20270101-v1:0")
+            bedrock_promoted_default(
+                bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL,
+                &routes,
+                Some("us-east-1"),
+            )
+            .as_deref(),
+            Some("us.anthropic.claude-opus-6-v1")
         );
     }
 
@@ -3415,7 +3436,11 @@ mod bedrock_placeholder_default_tests {
             route("amazon.nova-pro-v1:0", true),
         ];
         assert_eq!(
-            bedrock_promoted_default(bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL, &routes),
+            bedrock_promoted_default(
+                bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL,
+                &routes,
+                Some("us-east-1")
+            ),
             None
         );
     }
@@ -3429,14 +3454,19 @@ mod bedrock_placeholder_default_tests {
             route("anthropic.claude-opus-5-6-20260101-v1:0", true),
         ];
         assert_eq!(
-            bedrock_promoted_default(bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL, &routes)
-                .as_deref(),
-            Some("anthropic.claude-opus-5-6-20260101-v1:0")
+            bedrock_promoted_default(
+                bedrock::BedrockProvider::PLACEHOLDER_DEFAULT_MODEL,
+                &routes,
+                Some("us-east-1"),
+            )
+            .as_deref(),
+            Some("anthropic.claude-sonnet-4-20250514-v1:0")
         );
     }
 
-    /// End to end: a cached catalog promotes a strictly newer Claude release,
-    /// never an older one; no catalog or only-older keeps the shipped flagship.
+    /// End to end through the real construction path: a cached Bedrock catalog
+    /// on disk must make a freshly built provider start on the newest Claude
+    /// flagship instead of the offline placeholder. Without a catalog it stays put.
     #[test]
     fn new_bedrock_provider_starts_on_newest_cached_flagship() {
         let _guard = crate::storage::lock_test_env();
@@ -3541,11 +3571,22 @@ mod bedrock_placeholder_default_tests {
     }
 
     #[test]
-    fn bedrock_explicit_model_is_never_replaced() {
-        let routes = vec![route("us.anthropic.claude-opus-6-v1", true)];
+    fn bedrock_defaults_never_promote_a_global_or_foreign_route() {
+        let routes = [
+            route("global.anthropic.claude-opus-99", true),
+            route("us.anthropic.claude-opus-5-6", true),
+            route("eu.anthropic.claude-opus-5-5", true),
+        ];
+        let pick = |region| bedrock_promoted_default("anthropic.claude-opus-5", &routes, region);
         assert_eq!(
-            bedrock_promoted_default("anthropic.claude-sonnet-4-20250514-v1:0", &routes),
-            None
+            pick(Some("us-west-2")).as_deref(),
+            Some(routes[1].model.as_str())
         );
+        assert_eq!(
+            pick(Some("eu-central-1")).as_deref(),
+            Some(routes[2].model.as_str())
+        );
+        assert!(pick(None).is_none());
+        assert!(pick(Some("ca-central-1")).is_none());
     }
 }

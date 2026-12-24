@@ -944,12 +944,17 @@ impl Provider for StubExternalRuntime {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
     fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(StubExternalRuntime::new(
-            self.name,
-            self.provider_label,
-            self.api_method,
-            self.models,
-        ))
+        let forked = StubExternalRuntime {
+            name: self.name,
+            provider_label: self.provider_label,
+            api_method: self.api_method,
+            models: self.models,
+            model: RwLock::new(self.model()),
+            credential_mode: RwLock::new(self.credential_mode()),
+            oauth_account: RwLock::new(self.oauth_account_label()),
+            supports_images: std::sync::atomic::AtomicBool::new(self.supports_image_input()),
+        };
+        Arc::new(forked)
     }
 
     fn set_oauth_account(&self, label: Option<&str>) -> anyhow::Result<()> {

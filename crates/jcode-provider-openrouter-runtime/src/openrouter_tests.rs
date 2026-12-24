@@ -75,7 +75,7 @@ fn write_test_api_key(temp: &TempDir, env_file: &str, env_key: &str, value: &str
         .expect("write test api key");
 }
 
-fn isolate_openrouter_autodetect_env() -> Vec<EnvVarGuard> {
+pub(super) fn isolate_openrouter_autodetect_env() -> Vec<EnvVarGuard> {
     let mut guards = vec![
         EnvVarGuard::remove("JCODE_OPENROUTER_API_BASE"),
         EnvVarGuard::remove("JCODE_OPENROUTER_API_KEY_NAME"),
@@ -1249,6 +1249,7 @@ pub(super) fn make_provider() -> OpenRouterProvider {
     OpenRouterProvider {
         client: jcode_provider_core::shared_http_client(),
         model: Arc::new(RwLock::new(DEFAULT_MODEL.to_string())),
+        catalog_default: CatalogDefault::new(true),
         reasoning_effort: Arc::new(RwLock::new(None)),
         api_base: DEFAULT_API_BASE.to_string(),
         auth: Arc::new(|| {
@@ -1295,6 +1296,7 @@ pub(crate) fn make_custom_compatible_provider() -> OpenRouterProvider {
     OpenRouterProvider {
         client: jcode_provider_core::shared_http_client(),
         model: Arc::new(RwLock::new(DEFAULT_MODEL.to_string())),
+        catalog_default: CatalogDefault::default(),
         reasoning_effort: Arc::new(RwLock::new(None)),
         api_base: "https://compat.example.test/v1".to_string(),
         auth: Arc::new(|| {

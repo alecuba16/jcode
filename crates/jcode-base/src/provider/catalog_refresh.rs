@@ -175,9 +175,9 @@ impl MultiProvider {
             ));
         }
 
-        // Bedrock's built-in default is the shipped Claude flagship; once its
-        // catalog (live or cached) is known, land on a strictly newer usable
-        // release and never demote to an older one.
+        // Bedrock's built-in default is the shipped Claude flagship; a verified
+        // regional catalog can supersede it, but it never demotes to an older
+        // release.
         if let Some(bedrock) = self.bedrock_provider() {
             promote_bedrock_placeholder_default(&bedrock);
         }
