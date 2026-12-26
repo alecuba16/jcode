@@ -1,9 +1,9 @@
 {
-  "total": 4103,
+  "total": 4120,
   "totals_by_pattern": {
-    "dot_ok": 1768,
-    "let_underscore": 1335,
-    "unwrap_or_default": 1000
+    "dot_ok": 1782,
+    "let_underscore": 1336,
+    "unwrap_or_default": 1002
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -2149,7 +2149,7 @@
     "crates/jcode-serverless/src/gateway/mobile_http.rs": {
       "dot_ok": 7,
       "let_underscore": 0,
-      "unwrap_or_default": 1
+      "unwrap_or_default": 2
     },
     "crates/jcode-serverless/src/gateway/onboarding.rs": {
       "dot_ok": 6,
@@ -3534,6 +3534,21 @@
     "crates/jcode-provider-core/src/fallback_pick.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-app-core/src/tool/remote_exec/mobile_device.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
+    },
+    "crates/jcode-serverless/src/gateway/github.rs": {
+      "dot_ok": 3,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-serverless/src/gateway/github/http.rs": {
+      "dot_ok": 11,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     }
   },
