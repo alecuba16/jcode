@@ -1,9 +1,9 @@
 {
-  "total": 3807,
+  "total": 3810,
   "totals_by_pattern": {
     "dot_ok": 1609,
-    "let_underscore": 1269,
-    "unwrap_or_default": 929
+    "let_underscore": 1270,
+    "unwrap_or_default": 931
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -3130,6 +3130,11 @@
       "dot_ok": 1,
       "let_underscore": 3,
       "unwrap_or_default": 5
+    },
+    "src/cli/acp/elicitation.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
+      "unwrap_or_default": 2
     },
     "src/cli/acp/subagents.rs": {
       "dot_ok": 1,
