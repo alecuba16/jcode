@@ -20,7 +20,7 @@
     "crates/jcode-provider-anthropic-runtime/src/anthropic_tests.rs": 1944,
     "crates/jcode-provider-openrouter-runtime/src/openrouter_tests.rs": 3488,
     "crates/jcode-tui/src/tui/app/commands_cloud_tests.rs": 1288,
-    "crates/jcode-tui/src/tui/app/remote/server_events/hosted_input_tests.rs": 1248,
+    "crates/jcode-tui/src/tui/app/remote/server_events/hosted_input_tests.rs": 1291,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1228,
     "crates/jcode-tui/src/tui/app/tests.rs": 1888,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1561,
