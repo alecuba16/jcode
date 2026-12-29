@@ -457,6 +457,7 @@ impl Config {
         {
             self.features.decision_timeout_secs = parsed;
         }
+
         if let Ok(v) = jcode_env::var("JCODE_UPDATE_CHANNEL")
             && let Some(channel) = UpdateChannel::parse(&v)
         {

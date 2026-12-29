@@ -432,6 +432,7 @@ decisions = true
 # disconnects, or the turn is shut down.
 # Env override: JCODE_DECISION_TIMEOUT_SECS
 decision_timeout_secs = 0
+
 # Update channel: "stable" (releases only) or "main" (latest commits on push)
 # Set to "main" for bleeding edge updates every time code is pushed
 update_channel = "stable"

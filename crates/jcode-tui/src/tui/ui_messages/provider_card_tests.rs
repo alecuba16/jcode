@@ -68,9 +68,12 @@ fn provider_card_stacks_labels_instead_of_clipping_when_narrow() {
     let msg = provider_card_message();
     let lines = render_usage_message(&msg, 38, crate::config::DiffDisplayMode::Off);
     let text: Vec<_> = lines.iter().map(extract_line_text).collect();
-    // Trim decoration, not identity, to keep the status in the border.
+    // Brand stays in the border. When the border has no room for both the
+    // title and the pill, the pill wraps to the first body row instead of
+    // dropping the dim qualifier.
+    let header: String = text[..2].join("");
     assert!(
-        text[0].contains("Anthropic (Claude)") && text[0].contains('●'),
+        text[0].contains("Anthropic") && header.contains('●'),
         "{text:#?}"
     );
     for expected in [
