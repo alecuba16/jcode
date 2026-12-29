@@ -427,7 +427,8 @@ fn draw_input_locked_for_decision(
 /// Hint text rendered on the composer's own hint row (right side). Returns
 /// None while the ask_user chooser owns input, since the locked composer
 /// shows no hint row, and the Ctrl/Cmd+Enter queue hint lives on the last
-/// composer row instead (`composer_inline_queue_hint`).
+/// composer row instead (`composer_inline_queue_hint`) so a queued message
+/// never displaces the typed text.
 pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'static str, Color)> {
     if app.pending_decision().is_some() {
         return None;
@@ -456,7 +457,9 @@ pub(in super::super) fn composer_text_hint(app: &dyn TuiState) -> Option<(&'stat
 }
 
 /// Queue/send-now hint rendered inline on the composer's last row, right
-/// aligned next to the send-mode indicator (only when it fits).
+/// aligned next to the send-mode indicator (only when it fits). Suppressed
+/// while the processing queue hint already owns its own hint row above the
+/// draft (same text twice in adjacent rows would be redundant chrome).
 pub(in super::super) fn composer_inline_queue_hint(app: &dyn TuiState) -> Option<&'static str> {
     if !app.is_processing() || app.input().is_empty() || app.login_input_hint().is_some() {
         return None;

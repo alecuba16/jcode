@@ -1,8 +1,8 @@
 {
-  "total": 3976,
+  "total": 3975,
   "totals_by_pattern": {
     "dot_ok": 1696,
-    "let_underscore": 1312,
+    "let_underscore": 1311,
     "unwrap_or_default": 968
   },
   "tracked_files": {
@@ -208,7 +208,7 @@
     },
     "crates/jcode-app-core/src/server/client_lifecycle.rs": {
       "dot_ok": 0,
-      "let_underscore": 32,
+      "let_underscore": 31,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/server/client_lifecycle_logging.rs": {

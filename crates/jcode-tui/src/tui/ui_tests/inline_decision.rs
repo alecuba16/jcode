@@ -246,9 +246,15 @@ fn long_draft_wraps_across_rows_fully_visible() {
             "every draft word must stay visible, missing {word:?}:\n{text}"
         );
     }
-    // Nothing in the option or draft rows needs truncating at this width,
-    // so none of them may ellipsize. The footer hint row is allowed to
-    // truncate with an ellipsis: it is fixed chrome, not answer content.
+    // Nothing needs truncating at this width, so no row may ellipsize:
+    // the whole draft is visible across its wrapped rows.
+    assert!(
+        !text.contains('…'),
+        "no row may ellipsize at this width\n{text}"
+    );
+    // Per-row guard with the same rule: option and draft rows must not
+    // ellipsize either. The footer hint row is allowed to truncate with an
+    // ellipsis: it is fixed chrome, not answer content.
     for row in &rows {
         if row.contains("Enter sends") || row.contains("Esc dismisses") {
             continue;
@@ -328,7 +334,7 @@ fn hint_follows_selected_row() {
     let rows = render_decision_chooser(&answer_row, 70, 14);
     let text = rows.join("\n");
     assert!(
-        text.contains("Enter sends · Shift/Alt+Enter newline"),
+        text.contains("Enter sends · Shift+Enter newline"),
         "answer row selected must show the newline hint: {text}"
     );
     assert!(
@@ -402,7 +408,7 @@ fn short_terminal_keeps_answer_row_visible() {
         "the answer row must stay visible when selected in a short terminal: {text}"
     );
     assert!(
-        text.contains("Enter sends · Shift/Alt+Enter newline"),
+        text.contains("Enter sends · Shift+Enter newline"),
         "the answer-row hint must stay visible with the row: {text}"
     );
 }
@@ -604,4 +610,44 @@ fn wrap_preserves_leading_indentation() {
         vec![format!("{}x", " ".repeat(10))],
         "over-wide indent must clamp to the budget without doubling: {rows:?}"
     );
+}
+
+/// At 16 columns the selected answer row's head ("❯ 3. Your answer: ") fits
+/// only 14 inner columns, so the head itself must ellipsize and the draft
+/// text must land on its own rows instead of being silently clipped; the
+/// unselected answer row ellipsizes too. Every rendered row stays within
+/// the terminal-cell width.
+#[test]
+fn narrow_terminal_answer_rows_fit_or_ellipsize() {
+    let state = decision_state(crate::tui::app::PendingDecision::ANSWER_ROW, "hi", false);
+    let rows = render_decision_chooser(&state, 16, 12);
+    let text = rows.join("\n");
+    assert!(
+        text.contains("Your ans…"),
+        "the head must ellipsize at this width, got:\n{text}"
+    );
+    assert!(
+        text.contains("hi"),
+        "draft text must stay visible on its own row:\n{text}"
+    );
+    // Cell budget, glyph-width-aware: ratatui stores a wide glyph in one
+    // cell and marks the continuation cell skip, so count cells per row
+    // instead of the joined string width (the ❓ title glyph makes a
+    // joined-string measurement overcount).
+    for row in &rows {
+        assert!(
+            row.chars().count() <= 16,
+            "row wider than the terminal gets clipped silently: {row:?}"
+        );
+    }
+
+    // Unselected answer row: same width rule.
+    let state = decision_state(0, "", false);
+    let rows = render_decision_chooser(&state, 16, 12);
+    for row in &rows {
+        assert!(
+            row.chars().count() <= 16,
+            "unselected answer row wider than the terminal: {row:?}"
+        );
+    }
 }

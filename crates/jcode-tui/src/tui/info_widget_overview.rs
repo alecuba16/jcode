@@ -500,7 +500,10 @@ mod tests {
         // Narrow widget: neither the full nor the compact joined line fits,
         // so the renderer falls back to a header plus one row per server.
         let narrow = compute_page_layout(&data, 20, 10);
-        assert_eq!(narrow.max_page_height, 4, "model(1) + mcp header + 2 servers = 4");
+        assert_eq!(
+            narrow.max_page_height, 4,
+            "model(1) + mcp header + 2 servers = 4"
+        );
     }
 
     #[test]

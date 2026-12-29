@@ -36,8 +36,10 @@ const ANSWER_CONTINUATION_INDENT: &str = "     ";
 const DECISION_HINT_OPTIONS_ROW: &str =
     "1-9 or ↑↓ + Enter to choose · type on Your answer · Esc dismisses";
 /// Hint while the answer row is selected: number picks no longer apply,
-/// and the newline key matters while typing an answer.
-const DECISION_HINT_ANSWER_ROW: &str = "Enter sends · Shift/Alt+Enter newline · Esc dismisses";
+/// and the newline key matters while typing an answer. Narrow enough to
+/// fit a 50-column chooser without ellipsizing, which the wrap tests
+/// rely on.
+const DECISION_HINT_ANSWER_ROW: &str = "Enter sends · Shift+Enter newline · Esc exits";
 
 /// Chooser content width for a given terminal width: the widest of title,
 /// option rows, and hint, clamped to the available inner columns. Shared
@@ -193,6 +195,41 @@ fn wrap_paragraph_into_rows(paragraph: &str, width: usize, rows: &mut Vec<String
     }
 }
 
+/// Single-slot memo entry: (draft text, wrap width, wrapped rows).
+type AnswerWrapMemo = (String, usize, std::rc::Rc<Vec<String>>);
+
+thread_local! {
+    /// Last answer-draft wrap memo. The height query and the draw pass both
+    /// wrap the same draft at the same width within a frame; remembering the
+    /// last (draft, width, rows) makes the second wrap a cache hit instead of
+    /// another grapheme walk over a huge pasted draft. Render runs on one
+    /// thread, and a miss just re-wraps, so a single-slot memo suffices.
+    static LAST_ANSWER_WRAP: std::cell::RefCell<Option<AnswerWrapMemo>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `wrap_decision_answer_draft` through the single-slot memo above.
+fn wrap_answer_draft_cached(
+    decision: &crate::tui::app::PendingDecision,
+    width: usize,
+) -> std::rc::Rc<Vec<String>> {
+    LAST_ANSWER_WRAP.with(|slot| {
+        if let Some((draft, cached_width, rows)) = slot.borrow().as_ref()
+            && *cached_width == width
+            && *draft == decision.answer_draft
+        {
+            return std::rc::Rc::clone(rows);
+        }
+        let rows = std::rc::Rc::new(wrap_decision_answer_draft(&decision.answer_draft, width));
+        *slot.borrow_mut() = Some((
+            decision.answer_draft.clone(),
+            width,
+            std::rc::Rc::clone(&rows),
+        ));
+        rows
+    })
+}
+
 pub(super) fn inline_ui_height(app: &dyn TuiState, width: u16) -> u16 {
     match app.inline_ui_state() {
         Some(crate::tui::InlineUiStateRef::Interactive(picker)) => {
@@ -232,7 +269,7 @@ pub(super) fn inline_ui_height(app: &dyn TuiState, width: u16) -> u16 {
                         decision_content_width(decision, width),
                         decision.options.len(),
                     );
-                    wrap_decision_answer_draft(&decision.answer_draft, wrap_width).len()
+                    wrap_answer_draft_cached(decision, wrap_width).len()
                 }
             } else {
                 1
@@ -357,18 +394,36 @@ fn draw_inline_decision(
     };
     if answer_selected {
         selected_block_start = lines.len();
-        let wrap_width = answer_wrap_width(inner.width as usize, decision.options.len());
-        let wrapped = wrap_decision_answer_draft(&decision.answer_draft, wrap_width);
         let head = format!("❯ {}. Your answer: ", number);
-        lines.push(Line::from(vec![
-            Span::styled(head, answer_style),
-            Span::styled(wrapped[0].clone(), answer_style),
-        ]));
-        for chunk in &wrapped[1..] {
+        let head_width = inline_view_display_width(head.as_str());
+        let wrap_width = answer_wrap_width(inner.width as usize, decision.options.len());
+        if head_width >= inner.width as usize {
+            // Too narrow for the head plus any draft text: truncate the
+            // head itself and wrap the whole draft on its own rows, so
+            // nothing gets silently clipped.
+            lines.push(Line::from(Span::styled(
+                decision_truncate_display(head.as_str(), inner.width as usize),
+                answer_style,
+            )));
+            let wrapped = wrap_answer_draft_cached(decision, inner.width as usize);
+            for chunk in wrapped.iter() {
+                lines.push(Line::from(Span::styled(
+                    decision_truncate_display(chunk.as_str(), inner.width as usize),
+                    answer_style,
+                )));
+            }
+        } else {
+            let wrapped = wrap_answer_draft_cached(decision, wrap_width);
             lines.push(Line::from(vec![
-                Span::styled(ANSWER_CONTINUATION_INDENT, answer_style),
-                Span::styled(chunk.clone(), answer_style),
+                Span::styled(head, answer_style),
+                Span::styled(wrapped[0].clone(), answer_style),
             ]));
+            for chunk in wrapped[1..].iter() {
+                lines.push(Line::from(vec![
+                    Span::styled(ANSWER_CONTINUATION_INDENT, answer_style),
+                    Span::styled(chunk.clone(), answer_style),
+                ]));
+            }
         }
         if decision.answer_draft.is_empty() {
             let placeholder = format!(
@@ -382,8 +437,9 @@ fn draw_inline_decision(
         }
         selected_block_end = lines.len();
     } else {
+        let row = format!(" {}. Your answer", number);
         lines.push(Line::from(Span::styled(
-            format!(" {}. Your answer", number),
+            decision_truncate_display(row.as_str(), inner.width as usize),
             answer_style,
         )));
     }
