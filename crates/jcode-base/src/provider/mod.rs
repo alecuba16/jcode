@@ -1131,7 +1131,7 @@ impl MultiProvider {
             .iter()
             .find_map(|entry| {
                 entry
-                    .display_name
+                    .name
                     .as_ref()
                     .filter(|name| name.trim().eq_ignore_ascii_case(&wanted))
                     .map(|_| entry.id.clone())

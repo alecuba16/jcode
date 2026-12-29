@@ -823,7 +823,7 @@ fn named_provider_profile_routes_use_display_name_and_cost() {
         default_model: Some("raw-id".to_string()),
         models: vec![NamedProviderModelConfig {
             id: "raw-id".to_string(),
-            display_name: Some("Friendly Model".to_string()),
+            name: Some("Friendly Model".to_string()),
             cost: Some(ModelCostConfig {
                 input: Some(0.50),
                 output: Some(2.00),
@@ -896,7 +896,7 @@ fn named_provider_profile_display_name_survives_non_chat_filter() {
         base_url: "http://localhost:8080/v1".to_string(),
         models: vec![crate::config::NamedProviderModelConfig {
             id: "custom-chat".to_string(),
-            display_name: Some("Qwen Vision".to_string()),
+            name: Some("Qwen Vision".to_string()),
             ..Default::default()
         }],
         ..Default::default()

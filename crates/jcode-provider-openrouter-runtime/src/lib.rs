@@ -903,9 +903,9 @@ pub struct OpenRouterProvider {
     /// Explicit per-model image-input capability from named-provider `models[].input`.
     /// Missing entries mean unspecified and preserve the provider-level fallback.
     static_image_input_support: HashMap<String, bool>,
-    /// Per-model display names from named-provider `models[].display_name`.
-    /// Used by `available_models_display` so the picker shows the user-configured
-    /// alias instead of the raw upstream id (opencode `name` field parity).
+    /// Per-model labels from named-provider `models[].name` (`display_name` in
+    /// TOML is an alias). Used by `available_models_display` so the picker shows
+    /// the configured alias instead of the raw id (opencode `name` parity).
     static_model_display_names: HashMap<String, String>,
     /// Reverse lookup: display name (lowercased) -> raw model id. Populated
     /// alongside `static_model_display_names` so `set_model` can convert the
@@ -1887,7 +1887,7 @@ impl OpenRouterProvider {
                     return None;
                 }
                 model
-                    .display_name
+                    .name
                     .as_deref()
                     .map(str::trim)
                     .filter(|v| !v.is_empty())
@@ -1903,7 +1903,7 @@ impl OpenRouterProvider {
                     return None;
                 }
                 model
-                    .display_name
+                    .name
                     .as_deref()
                     .map(str::trim)
                     .filter(|v| !v.is_empty())

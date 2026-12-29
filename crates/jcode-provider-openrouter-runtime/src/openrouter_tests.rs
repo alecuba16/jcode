@@ -3248,7 +3248,7 @@ cost = { input = 0.15, output = 0.60, cache_read = 0.015 }
     let model: jcode_base::config::NamedProviderModelConfig =
         toml::from_str(model_toml).expect("parse model toml");
     assert_eq!(model.id, "my-model-id");
-    assert_eq!(model.display_name.as_deref(), Some("My Model"));
+    assert_eq!(model.name.as_deref(), Some("My Model"));
     assert_eq!(model.context_window, Some(128_000));
     assert_eq!(model.max_output_tokens, Some(8192));
     assert_eq!(model.reasoning, Some(true));
@@ -3258,7 +3258,7 @@ cost = { input = 0.15, output = 0.60, cache_read = 0.015 }
     assert_eq!(cost.cache_read, Some(0.015));
     assert!(cost.cache_write.is_none());
 
-    // Verify the `name` alias for display_name works.
+    // Verify the `name` key for the model label works.
     let alias_toml = r#"
 id = "aliased-model"
 name = "Aliased Display Name"
@@ -3267,9 +3267,9 @@ max_output_tokens = 4096
     let model: jcode_base::config::NamedProviderModelConfig =
         toml::from_str(alias_toml).expect("parse alias toml");
     assert_eq!(
-        model.display_name.as_deref(),
+        model.name.as_deref(),
         Some("Aliased Display Name"),
-        "name alias should populate display_name"
+        "name should populate the model label"
     );
     assert_eq!(model.max_output_tokens, Some(4096));
 
@@ -3855,7 +3855,7 @@ fn make_per_model_test_profile() -> jcode_base::config::NamedProviderConfig {
         models: vec![
             jcode_base::config::NamedProviderModelConfig {
                 id: "raw-model-id".to_string(),
-                display_name: Some("Friendly Name".to_string()),
+                name: Some("Friendly Name".to_string()),
                 reasoning: Some(true),
                 max_output_tokens: Some(8192),
                 cost: Some(jcode_base::config::ModelCostConfig {

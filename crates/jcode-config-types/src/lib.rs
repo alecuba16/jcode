@@ -668,14 +668,18 @@ pub struct NamedProviderModelConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_effort: Option<String>,
-    /// Human-friendly display name shown in the `/model` picker instead of the
-    /// raw model id. Mirrors opencode's per-model `name` field.
-    ///
-    /// `name` below carries the same meaning for the runtime display-name map;
-    /// both are consulted, so the serde aliases are kept disjoint and each TOML
-    /// key maps to exactly one field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
+    /// Short label shown in the model picker instead of the raw id. Purely
+    /// cosmetic: requests still send `id`, and filtering matches both spellings.
+    /// Mirrors opencode's per-model `name` field; `display_name` in TOML means
+    /// the same thing.
+    #[serde(
+        default,
+        alias = "display_name",
+        alias = "display-name",
+        alias = "label",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<String>,
     #[serde(
         default,
         alias = "context_limit",
@@ -711,15 +715,6 @@ pub struct NamedProviderModelConfig {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_map: Option<ReasoningEffortMapConfig>,
-    /// Short label shown in the model picker instead of the raw id. Purely
-    /// cosmetic: requests still send `id`, and filtering matches both spellings.
-    #[serde(
-        default,
-        alias = "display-name",
-        alias = "label",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -19,13 +19,7 @@ pub fn named_profile_model_label(profile_id: &str, model_id: &str) -> Option<Str
         .models
         .iter()
         .find(|model| model.id.trim() == model_id)
-        .and_then(|model| {
-            // Both spellings exist for the same label: `name` (fix/model and
-            // opencode parity) and `display_name` (runtime display-name map).
-            // Serde routes each TOML key to whichever field declared the alias
-            // first, so consult both.
-            model.name.as_deref().or(model.display_name.as_deref())
-        })
+        .and_then(|model| model.name.as_deref())
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .map(ToString::to_string)
@@ -40,7 +34,6 @@ pub fn named_profile_model_labels() -> HashMap<(String, String), String> {
             let Some(label) = model
                 .name
                 .as_deref()
-                .or(model.display_name.as_deref())
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
             else {
