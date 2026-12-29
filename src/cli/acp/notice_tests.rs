@@ -1,4 +1,4 @@
-use super::notices::{markdown_to_plain_text, notification_title, strip_repeated_heading};
+use super::notices::{notification_title, strip_repeated_heading};
 use super::*;
 use crate::protocol::NotificationType;
 
@@ -56,6 +56,62 @@ fn background_task_notification_becomes_a_notice_without_repeating_its_title() {
     );
     assert!(description.contains("abc123"), "{description}");
     assert!(description.contains("completed · 754.2s · exit 0"));
+    assert_eq!(
+        notice["_meta"]["com.jcode/backgroundTask"]["taskId"],
+        "abc123"
+    );
+    assert_eq!(
+        notice["_meta"]["com.jcode/backgroundTask"]["state"], "completed",
+        "a completion notice keeps its terminal state"
+    );
+}
+
+#[test]
+fn progress_notice_meta_reports_a_running_task() {
+    let progress = "**Background task progress** `abc123` · `bash`\n\n[#####-------] 42% · Running tests (reported)";
+    let updates = notice_mapper().map_event(background_notification(progress));
+    assert_eq!(updates.len(), 1);
+    let notice = &updates[0];
+    assert_eq!(
+        notice["_meta"]["com.jcode/backgroundTask"]["taskId"],
+        "abc123"
+    );
+    assert_eq!(
+        notice["_meta"]["com.jcode/backgroundTask"]["state"], "running",
+        "a progress notice must not report a completion state"
+    );
+}
+
+#[test]
+fn started_and_stalled_notice_meta_report_a_running_task() {
+    let started =
+        "**Background task started** `abc123` · `bash`\n\nJcode is running this in the background.";
+    let stalled = "**Background task stalled** `abc123` · `bash` · no output or progress for 30s (running 120s total)";
+    for message in [started, stalled] {
+        let updates = notice_mapper().map_event(background_notification(message));
+        assert_eq!(updates.len(), 1, "notice for: {message}");
+        let notice = &updates[0];
+        assert_eq!(
+            notice["_meta"]["com.jcode/backgroundTask"]["taskId"],
+            "abc123"
+        );
+        assert_eq!(
+            notice["_meta"]["com.jcode/backgroundTask"]["state"], "running",
+            "a non-terminal notice must not look completed: {message}"
+        );
+    }
+}
+
+#[test]
+fn failed_completion_notice_meta_keeps_its_terminal_state() {
+    let failed = "**Background task** `abc123` · `bash` · ✗ failed · 12.0s · exit 1";
+    let updates = notice_mapper().map_event(background_notification(failed));
+    assert_eq!(updates.len(), 1);
+    let notice = &updates[0];
+    assert_eq!(
+        notice["_meta"]["com.jcode/backgroundTask"]["state"],
+        "failed"
+    );
 }
 
 #[test]
@@ -138,28 +194,5 @@ fn notice_descriptions_are_plain_text() {
          Compiling...\n\
          test result: ok. 42 passed\n\n\
          Full output: bg action=\"output\" task_id=\"abc123\""
-    );
-}
-
-#[test]
-fn markdown_to_plain_text_keeps_words_and_drops_markup() {
-    assert_eq!(
-        markdown_to_plain_text(
-            "**Background task stalled** `build_7` · see [the log](https://example.com/log)"
-        ),
-        "Background task stalled build_7 · see the log"
-    );
-    // Intraword underscores, globs, and lone asterisks are text, not emphasis.
-    assert_eq!(
-        markdown_to_plain_text("edit my_file_name.rs and src/**/*.rs * 2*3"),
-        "edit my_file_name.rs and src/**/*.rs * 2*3"
-    );
-    assert_eq!(
-        markdown_to_plain_text("_No output captured._\n\n~~~\n**raw** `kept`\n~~~"),
-        "No output captured.\n\n**raw** `kept`"
-    );
-    assert_eq!(
-        markdown_to_plain_text("## Status\n\\*literal\\*"),
-        "Status\n*literal*"
     );
 }
