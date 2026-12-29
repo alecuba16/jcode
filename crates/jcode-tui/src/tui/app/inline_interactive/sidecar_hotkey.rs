@@ -1,4 +1,5 @@
 use super::super::inline_interactive::{PickerAction, picker_is_runtime_model_picker};
+use super::ModelPickerTarget;
 use super::{App, DisplayMessage};
 use crate::tui::app::inline_interactive::key_char_eq_ignore_ascii_case;
 use anyhow::Result;
@@ -87,7 +88,16 @@ impl App {
             modifiers.contains(KeyModifiers::CONTROL) && key_char_eq_ignore_ascii_case(code, 't');
         let is_sidecar =
             modifiers.contains(KeyModifiers::ALT) && key_char_eq_ignore_ascii_case(code, 's');
-        if is_default || is_favorite || is_memory || is_cycle_target || is_sidecar {
+        // Ctrl+G cycles the save scope, but only for scope-sensitive targets
+        // (swarm/memory). Outside those, Ctrl+G keeps its global meaning.
+        let is_cycle_scope = modifiers.contains(KeyModifiers::CONTROL)
+            && key_char_eq_ignore_ascii_case(code, 'g')
+            && matches!(
+                self.model_picker_target,
+                ModelPickerTarget::Swarm | ModelPickerTarget::Memory
+            );
+        if is_default || is_favorite || is_memory || is_cycle_target || is_sidecar || is_cycle_scope
+        {
             self.handle_inline_interactive_key(code, modifiers)?;
             return Ok(true);
         }

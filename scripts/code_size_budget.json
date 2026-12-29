@@ -34,7 +34,7 @@
     "crates/jcode-base/src/browser.rs": 1542,
     "crates/jcode-base/src/compaction.rs": 1782,
     "crates/jcode-base/src/config.rs": 1206,
-    "crates/jcode-base/src/config/config_file.rs": 1265,
+    "crates/jcode-base/src/config/config_file.rs": 1322,
     "crates/jcode-base/src/config/default_file.rs": 1290,
     "crates/jcode-base/src/external_auth.rs": 1230,
     "crates/jcode-base/src/gmail.rs": 1503,
