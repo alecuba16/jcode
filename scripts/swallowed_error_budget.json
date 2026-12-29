@@ -1,8 +1,8 @@
 {
-  "total": 3926,
+  "total": 3938,
   "totals_by_pattern": {
     "dot_ok": 1674,
-    "let_underscore": 1290,
+    "let_underscore": 1302,
     "unwrap_or_default": 962
   },
   "tracked_files": {
@@ -3208,8 +3208,13 @@
     },
     "src/cli/acp.rs": {
       "dot_ok": 1,
-      "let_underscore": 3,
+      "let_underscore": 14,
       "unwrap_or_default": 5
+    },
+    "src/cli/acp/poke.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
+      "unwrap_or_default": 0
     },
     "src/cli/acp/subagents.rs": {
       "dot_ok": 1,
