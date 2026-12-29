@@ -126,6 +126,34 @@ fn pinned_overview_band_with_probe(
     (height > 0).then_some((width, height))
 }
 
+/// Keep a reserved band only when the messages area that will actually host
+/// the panel can fit it, and clamp the reserved height to that area.
+///
+/// The wrap pass reserves the band against the whole chat area, but the
+/// render pass places the panel inside `chunks[0]`: in packed mode that is
+/// the packed content height, and in scroll mode it is the rows left after
+/// the fixed chrome (composer, status, notification, inline UI, overscroll,
+/// donut) take their share. The placement probe keeps the Overview even
+/// when it is taller than that pocket (`calculate_widget_height_impl`
+/// clamps to `max_height` and the renderer truncates), so dropping the
+/// reserve here while placement still draws would leave the panel covering
+/// full-width conversation text. Clamping keeps both passes in agreement:
+/// the panel draws shortened, and the transcript still wraps around exactly
+/// those rows. Below the Overview's own minimum both passes reject it.
+pub(crate) fn overview_band_fits_host(
+    band: Option<crate::tui::ui::viewport::PinnedBand>,
+    host_height: u16,
+) -> Option<crate::tui::ui::viewport::PinnedBand> {
+    band.map(|mut band| {
+        if host_height < WidgetKind::Overview.min_height() {
+            return None;
+        }
+        band.height = band.height.min(host_height);
+        Some(band)
+    })
+    .flatten()
+}
+
 /// How many consecutive frames a widget may stay hidden-in-place before its
 /// anchor is abandoned and Phase 2 is allowed to re-home it elsewhere.
 ///
