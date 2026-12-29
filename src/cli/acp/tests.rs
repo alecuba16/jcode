@@ -83,8 +83,7 @@ impl AcpTestHome {
         let previous_socket = jcode_env::var_os("JCODE_SOCKET");
         crate::env::set_var("JCODE_HOME", directory.path());
         crate::env::set_var("JCODE_RUNTIME_DIR", directory.path().join("runtime"));
-        // `JCODE_SOCKET` outranks the runtime dir in `socket_path()`, so tests that
-        // bind or delete the socket path must not inherit a live daemon's socket.
+        // `socket_path()` lets `JCODE_SOCKET` outrank the runtime dir.
         crate::env::set_var(
             "JCODE_SOCKET",
             directory.path().join("runtime").join("jcode.sock"),
@@ -110,10 +109,9 @@ impl Drop for AcpTestHome {
         } else {
             crate::env::remove_var("JCODE_RUNTIME_DIR");
         }
-        if let Some(previous) = &self.previous_socket {
-            crate::env::set_var("JCODE_SOCKET", previous);
-        } else {
-            crate::env::remove_var("JCODE_SOCKET");
+        match &self.previous_socket {
+            Some(previous) => crate::env::set_var("JCODE_SOCKET", previous),
+            None => crate::env::remove_var("JCODE_SOCKET"),
         }
     }
 }
