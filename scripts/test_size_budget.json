@@ -30,7 +30,7 @@
     "crates/jcode-tui/src/tui/app/decision_tests.rs": 1303,
     "crates/jcode-tui/src/tui/app/remote/server_events/hosted_input_tests.rs": 1291,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1232,
-    "crates/jcode-tui/src/tui/app/tests.rs": 2093,
+    "crates/jcode-tui/src/tui/app/tests.rs": 2094,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1561,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_02/part_01.rs": 1215,
     "crates/jcode-tui/src/tui/app/tests/onboarding_eval.rs": 3337,

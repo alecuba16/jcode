@@ -4084,16 +4084,7 @@ impl App {
             return;
         }
 
-        // Expand @file references: read file contents into the prompt.
-        let file_chips = std::mem::take(&mut self.file_chips);
-        input = expand_file_chips(self, input, &file_chips);
-
-        self.follow_chat_bottom(); // Reset to bottom and resume auto-scroll on new input
-
-        // Finalize any uncommitted streamed text so the new prompt lands in
-        // order instead of under the last tool call.
-        self.commit_pending_streaming_assistant_message();
-
+        // A pending prompt owns the composer: answer it before shell, or a `!` credential runs in bash.
         if let Some(pending) = self.pending_login.take() {
             self.handle_login_input(pending, input);
             return;
@@ -4109,6 +4100,12 @@ impl App {
             return;
         }
 
+        // Shell input dispatches on the typed text only, before file chips
+        // expand: an attached chip whose path text survived in the composer
+        // ("!cat @main.rs") would otherwise inject the file's contents into
+        // the command passed to bash -c as extra command lines. The chips
+        // stay attached: their path is still in the composer text, so
+        // consuming them here would silently lose the attachment.
         if let Some(command) = extract_input_shell_command(&input) {
             self.push_display_message(DisplayMessage::user(raw_input));
 
@@ -4139,6 +4136,18 @@ impl App {
             );
             return;
         }
+
+        // Expand @file references: read file contents into the prompt. Shell
+        // input never reaches this point, so the command text stays as typed.
+        let file_chips = std::mem::take(&mut self.file_chips);
+        if extract_input_shell_command(&input).is_none() {
+            input = expand_file_chips(self, input, &file_chips);
+        }
+
+        self.follow_chat_bottom(); // Reset to bottom and resume auto-scroll on new input
+
+        // Finalize uncommitted streamed text so the new prompt lands in order.
+        self.commit_pending_streaming_assistant_message();
 
         // File drops remain ordinary input. Registry-aware resolution supports
         // multi-word skill names without weakening that guard.

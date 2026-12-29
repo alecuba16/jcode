@@ -1,8 +1,8 @@
 {
-  "total": 3983,
+  "total": 3981,
   "totals_by_pattern": {
     "dot_ok": 1702,
-    "let_underscore": 1311,
+    "let_underscore": 1309,
     "unwrap_or_default": 970
   },
   "tracked_files": {
@@ -2638,7 +2638,7 @@
     },
     "crates/jcode-tui/src/tui/app/file_mention/types.rs": {
       "dot_ok": 1,
-      "let_underscore": 6,
+      "let_underscore": 4,
       "unwrap_or_default": 1
     },
     "crates/jcode-tui/src/tui/app/handterm_native_scroll.rs": {

@@ -33,11 +33,21 @@ pub(super) fn is_likely_binary(path: &Path) -> bool {
 }
 
 /// Check whether `rel` (workspace-relative) is ignored by any `.gitignore`
-/// between the workspace root and the file itself. Mirrors the index walk
-/// (`ignore::WalkBuilder` with nested gitignore rules): loading only the
-/// workspace-root file would let `config/.gitignore` exclusions such as
-/// `config/secrets.env` ride along in a folder attachment (greptile security).
-fn is_ignored_by_any_gitignore(root: &Path, rel: &str) -> bool {
+/// between the workspace root and the file itself, and by rules inherited
+/// from gitignore files in directories above the workspace root, up to the
+/// enclosing repository root. Mirrors the index walk (`git ls-files
+/// --exclude-standard` and `ignore::WalkBuilder` with `parents` enabled):
+/// loading only the workspace-root file would let `config/.gitignore`
+/// exclusions such as `config/secrets.env` ride along in a folder attachment
+/// (greptile security).
+///
+/// `is_dir` matters for dir-only patterns (`build/`): the ignore crate
+/// skips them for non-directory paths, so the directory check must pass
+/// `is_dir=true` or a nested `build/` rule never prunes the descent. Files
+/// keep `is_dir=false`: a dir-only pattern must not exclude a same-named
+/// regular file, and the files under an ignored directory are already
+/// guarded at descend time.
+fn is_ignored_by_any_gitignore(root: &Path, rel: &str, is_dir: bool) -> bool {
     let rel_path = Path::new(rel);
     let mut dir = rel_path.parent();
     while let Some(ancestor) = dir {
@@ -56,8 +66,13 @@ fn is_ignored_by_any_gitignore(root: &Path, rel: &str) -> bool {
                     .unwrap_or(rel_path)
                     .to_string_lossy()
                     .to_string();
-                if matcher.matched(&below, false).is_ignore() {
-                    return true;
+                // The nearest gitignore with a matching rule decides, including
+                // its negations: a `!keep.txt` in this file re-includes the
+                // file even when an ancestor's rules would exclude it (greptile
+                // "kept files disappear").
+                let verdict = matcher.matched(&below, is_dir);
+                if !verdict.is_none() {
+                    return verdict.is_ignore();
                 }
             }
         }
@@ -67,7 +82,71 @@ fn is_ignored_by_any_gitignore(root: &Path, rel: &str) -> bool {
             ancestor.parent()
         };
     }
+    ignored_by_parent_gitignore(root, rel_path, is_dir)
+}
+
+/// Rules inherited from gitignore files above the workspace root. Git reads
+/// parent gitignores down from the repository root, and both index paths
+/// (`git ls-files --exclude-standard`, the `ignore` walker with `parents`)
+/// honor them, so a folder attachment must too or files the index excludes
+/// ride along (greptile security). The walk stops after the enclosing
+/// repository root: git never applies gitignore files above it.
+fn ignored_by_parent_gitignore(root: &Path, rel_path: &Path, is_dir: bool) -> bool {
+    // Temp dirs on macOS live under symlinked paths; canonicalize so the
+    // ancestor walk sees the real filesystem chain.
+    let Ok(root_abs) = root.canonicalize() else {
+        return false;
+    };
+    // The workspace's own repository boundary caps the walk. Git never
+    // applies gitignore files above the repository root, so reading them
+    // would drop files git itself includes (greptile "outside rules remove
+    // attachments"). `.git` is a directory in a normal checkout and a file in
+    // a linked worktree; both forms mark the boundary.
+    if root_abs.join(".git").exists() {
+        return false;
+    }
+    let mut ancestor = root_abs.parent();
+    while let Some(dir) = ancestor {
+        let gitignore_path = dir.join(".gitignore");
+        if gitignore_path.is_file() {
+            let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+            if builder.add(&gitignore_path).is_none()
+                && let Ok(matcher) = builder.build()
+                && let Ok(below_root) = root_abs.strip_prefix(dir)
+            {
+                let candidate = below_root.join(rel_path);
+                let verdict = matcher.matched(&candidate, is_dir);
+                if !verdict.is_none() {
+                    return verdict.is_ignore();
+                }
+            }
+        }
+        // The repository root's gitignore applies; above it git stops.
+        // `.git` exists as a directory (normal checkout) or a file (linked
+        // worktree); either form ends the repository.
+        if dir.join(".git").exists() {
+            break;
+        }
+        ancestor = dir.parent();
+    }
     false
+}
+
+/// True when any component of `path` below `cwd` is a symlink. Reading
+/// through a symlinked parent would pull workspace-external content into
+/// the prompt even when the final file itself is regular.
+fn no_symlink_component(cwd: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(cwd) else {
+        return true;
+    };
+    let mut current = cwd.to_path_buf();
+    for component in rel.components() {
+        current.push(component.as_os_str());
+        if std::fs::symlink_metadata(&current).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Recursively collect files from a directory, respecting SKIP_DIRS blacklist
@@ -103,7 +182,7 @@ fn collect_dir_files(
                     .ok()
                     .and_then(|r| r.to_str())
                     .unwrap_or_default();
-                if !rel_dir.is_empty() && is_ignored_by_any_gitignore(cwd, rel_dir) {
+                if !rel_dir.is_empty() && is_ignored_by_any_gitignore(cwd, rel_dir, true) {
                     continue;
                 }
                 collect_dir_files(&path, cwd, out, seen, per_dir, max_files);
@@ -116,7 +195,7 @@ fn collect_dir_files(
                     .ok()
                     .and_then(|r| r.to_str())
                     .unwrap_or_default();
-                if !rel.is_empty() && is_ignored_by_any_gitignore(cwd, rel) {
+                if !rel.is_empty() && is_ignored_by_any_gitignore(cwd, rel, false) {
                     continue;
                 }
                 // Only regular files; FIFOs/device nodes would block the
@@ -215,10 +294,12 @@ pub(in crate::tui::app) fn build_prompt_with_files(
         // at a path that changed type since it was picked.
         // symlink_metadata does not follow the link: a tracked symlink
         // pointing outside the workspace must never be sent (greptile
-        // security).
-        let is_plain_file = std::fs::symlink_metadata(path)
-            .map(|m| m.is_file())
-            .unwrap_or(false);
+        // security). Every parent component is checked too, so a chip
+        // accepted through a symlinked directory cannot read through it.
+        let is_plain_file = no_symlink_component(&cwd, path)
+            && std::fs::symlink_metadata(path)
+                .map(|m| m.is_file())
+                .unwrap_or(false);
         if !is_plain_file {
             let rp = rel_path.clone();
             file_blocks.push((rp, format!("[skipped: not a regular file {}]", rel_path)));
