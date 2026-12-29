@@ -5,7 +5,7 @@
     "crates/jcode-app-core/src/agent/turn_loops.rs": 1337,
     "crates/jcode-app-core/src/agent/turn_streaming_mpsc.rs": 2038,
     "crates/jcode-app-core/src/overnight.rs": 1271,
-    "crates/jcode-app-core/src/server.rs": 2235,
+    "crates/jcode-app-core/src/server.rs": 2234,
     "crates/jcode-app-core/src/server/client_actions.rs": 1274,
     "crates/jcode-app-core/src/server/client_lifecycle.rs": 3709,
     "crates/jcode-app-core/src/server/client_session.rs": 2053,

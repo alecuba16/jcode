@@ -1,7 +1,7 @@
 {
-  "total": 3980,
+  "total": 3979,
   "totals_by_pattern": {
-    "dot_ok": 1700,
+    "dot_ok": 1699,
     "let_underscore": 1311,
     "unwrap_or_default": 969
   },
@@ -3260,11 +3260,6 @@
       "dot_ok": 9,
       "let_underscore": 0,
       "unwrap_or_default": 3
-    },
-    "src/cli/acp/subagents.rs": {
-      "dot_ok": 1,
-      "let_underscore": 0,
-      "unwrap_or_default": 0
     },
     "src/cli/cloud_managed.rs": {
       "dot_ok": 5,
