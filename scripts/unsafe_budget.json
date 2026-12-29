@@ -1,5 +1,5 @@
 {
-  "total": 164,
+  "total": 169,
   "tracked_files": {
     "crates/jcode-app-core/src/agent/response_recovery.rs": 1,
     "crates/jcode-app-core/src/folding.rs": 2,
@@ -32,6 +32,7 @@
     "crates/jcode-terminal-prompt/src/secret_pty_tests.rs": 18,
     "crates/jcode-tui-markdown/src/markdown_latex_image.rs": 1,
     "crates/jcode-tui-mermaid/tests/webui_protocol_gate.rs": 8,
+    "crates/jcode-tui-style/src/theme.rs": 5,
     "crates/jcode-tui/src/tui/app/commands_review.rs": 2,
     "crates/jcode-tui/src/tui/app/dictation.rs": 1,
     "crates/jcode-tui/src/tui/app/tests/terminal_setup_command.rs": 14,
