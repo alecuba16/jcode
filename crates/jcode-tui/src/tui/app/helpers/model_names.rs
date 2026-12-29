@@ -18,7 +18,6 @@ pub(crate) fn named_profile_model_display_label(model_id: &str) -> Option<String
             .cloned()
     })
 }
-
 /// Configured `name` for `model`, scoped to the provider the session reports.
 ///
 /// Remote clients never carry the daemon's profile env markers, so the

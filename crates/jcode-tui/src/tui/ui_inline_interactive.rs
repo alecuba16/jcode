@@ -199,9 +199,14 @@ fn selected_route_notice_text(
     None
 }
 
-fn model_picker_top_hint(picker: &crate::tui::InlineInteractiveState) -> Option<&'static str> {
+fn model_picker_top_hint(
+    picker: &crate::tui::InlineInteractiveState,
+    target: crate::tui::ModelPickerTarget,
+) -> Option<String> {
     if picker.kind == crate::tui::PickerKind::Account {
-        return Some(" [ higher priority · ] lower priority · Ctrl+R automatic · Enter select");
+        return Some(
+            " [ higher priority · ] lower priority · Ctrl+R automatic · Enter select".to_string(),
+        );
     }
     let is_swarm_agent_model_picker = picker.kind == crate::tui::PickerKind::Model
         && picker.entries.iter().any(|entry| {
@@ -227,7 +232,8 @@ fn model_picker_top_hint(picker: &crate::tui::InlineInteractiveState) -> Option<
             (false, true) => {
                 " THIS SESSION ONLY · Ctrl+G global default · swarm routing: /swarm-prompt"
             }
-        });
+        }
+        .to_string());
     }
 
     // The favorite/default hotkeys now work in both the focused picker and the
@@ -239,9 +245,10 @@ fn model_picker_top_hint(picker: &crate::tui::InlineInteractiveState) -> Option<
             .iter()
             .any(|entry| matches!(entry.action, crate::tui::PickerAction::Model));
     if is_runtime_model_picker {
-        Some(
-            " keys: type high or effort:all · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model · Shift+Tab switch active model to next favorite",
-        )
+        Some(format!(
+            " Ctrl+T target: {} · keys: type high or effort:all · Ctrl+O set default · Ctrl+N favorite · Alt+M mark memory model · Shift+Tab switch active model to next favorite",
+            target.label()
+        ))
     } else {
         None
     }
@@ -467,6 +474,8 @@ fn fuzzy_match_positions(pattern: &str, text: &str) -> Vec<usize> {
 pub(super) fn model_suggestion_lines(
     picker: &crate::tui::InlineInteractiveState,
     available_rows: usize,
+    max_width: usize,
+    target: crate::tui::ModelPickerTarget,
 ) -> Vec<Line<'static>> {
     if available_rows == 0 {
         return Vec::new();
@@ -480,13 +489,19 @@ pub(super) fn model_suggestion_lines(
         } else {
             format!("No matching models for {}", picker.filter)
         };
-        return vec![Line::from(Span::styled(message, dim))];
+        return vec![Line::from(Span::styled(
+            truncate_display(&message, max_width),
+            dim,
+        ))];
     }
     let selected = picker.selected.min(picker.filtered.len() - 1);
     let selected_entry = &picker.entries[picker.filtered[selected]];
     let notice = selected_route_notice_text(picker, selected_entry.active_option());
-    let hint = model_picker_top_hint(picker);
-    let hint_rows = usize::from(available_rows > 1);
+    let hint = model_picker_top_hint(picker, target);
+    // UI chrome must never wrap, and the hint row is the only in-picker place
+    // the Ctrl+T target is named on this surface: always reserve it, shrink
+    // the visible rows instead.
+    let hint_rows = usize::from(hint.is_some());
     let notice_rows = usize::from(notice.is_some() && available_rows > hint_rows + 1);
     const MODEL_SUGGESTION_VISIBLE_LIMIT: usize = 16;
     let limit = if matches!(selected_entry.action, crate::tui::PickerAction::Model) {
@@ -497,21 +512,64 @@ pub(super) fn model_suggestion_lines(
     let visible = limit
         .min(available_rows - hint_rows - notice_rows)
         .min(picker.filtered.len());
+    if visible == 0 {
+        // Terminal too short for any model row: still show the target hint.
+        let mut lines = Vec::new();
+        if notice_rows > 0 {
+            lines.push(Line::from(Span::styled(
+                truncate_display(&notice.unwrap().0, max_width),
+                dim,
+            )));
+        }
+        lines.push(Line::from(Span::styled(
+            truncate_display(hint.unwrap_or_default().trim(), max_width),
+            dim,
+        )));
+        return lines;
+    }
     let start = selected.saturating_sub(visible - 1);
-    // Measure the visible rows, not the whole catalog: offscreen long names
-    // should not push the provider and method out of the suggestion surface.
+    // Budget columns the way picker_render_width does: reserve marker,
+    // provider, method and scroll-indicator cells first, then bound the
+    // model column so every row is exactly one visual row and long ids
+    // truncate with an ellipsis instead of hard-clipping.
+    // Names are built only for the visible window: filtered lists can be far
+    // longer than any scan cap, so indexing a capped vector by the absolute
+    // row number would panic. Window-relative indexing keeps scrolling safe.
+    let mut display_names = Vec::with_capacity(visible);
+    let mut max_method_len = 0usize;
+    for row in start..start + visible {
+        let entry = &picker.entries[picker.filtered[row]];
+        display_names.push(picker_entry_display_name(entry));
+        if let Some(route) = entry.active_option() {
+            max_method_len = max_method_len.max(display_width(&route_method_display(route)));
+        }
+    }
+    let more_below = start + visible < picker.filtered.len();
+    let mut scroll_indicator_width = 0;
+    if start > 0 {
+        scroll_indicator_width = display_width(&format!("  ↑{start}"));
+    }
+    if more_below {
+        scroll_indicator_width = scroll_indicator_width.max(display_width(&format!(
+            "  +{} more",
+            picker.filtered.len() - start - visible
+        )));
+    }
+    // Fixed spans every rendered row carries before any model text: the
+    // two-cell marker prefix ("▸ ") and, on route rows, the three-cell
+    // " · " separator between provider and method. They must come off the
+    // budget first or long names push the row past max_width.
+    let marker_width = display_width("▸ ");
+    let method_span_width = display_width(" · ");
     let mut model_width = 0;
     let mut provider_width = 0;
-    for &index in &picker.filtered[start..start + visible] {
-        let entry = &picker.entries[index];
-        model_width = model_width.max(
-            display_width(&picker_entry_display_name(entry))
-                + if entry.is_current {
-                    " current".len()
-                } else {
-                    0
-                },
-        );
+    for row in start..start + visible {
+        let entry = &picker.entries[picker.filtered[row]];
+        let mut name_width = display_width(display_names[row - start].as_str());
+        if entry.is_current {
+            name_width += display_width(" current");
+        }
+        model_width = model_width.max(name_width);
         if let Some(route) = entry.active_option() {
             provider_width = provider_width.max(display_width(&route_provider_display(
                 &route.provider,
@@ -519,9 +577,32 @@ pub(super) fn model_suggestion_lines(
             )));
         }
     }
+    let budget = max_width
+        .saturating_sub(scroll_indicator_width)
+        .saturating_sub(marker_width + method_span_width);
+    let mut via_width = max_method_len;
+    let mut provider_w = provider_width;
+    let model_floor = model_width.min(6);
+    if provider_w + via_width + model_floor > budget {
+        let provider_floor = 8usize.min(provider_w);
+        let provider_reduction = (provider_w + via_width + model_floor)
+            .saturating_sub(budget)
+            .min(provider_w.saturating_sub(provider_floor));
+        provider_w -= provider_reduction;
+        let via_reduction = (provider_w + via_width + model_floor)
+            .saturating_sub(budget)
+            .min(via_width.saturating_sub(method_span_width));
+        via_width -= via_reduction;
+    }
+    let model_budget = budget.saturating_sub(provider_w + via_width);
+    let model_width = model_width
+        .min(model_budget)
+        .max(model_budget.min(model_floor));
+    let provider_width = provider_w;
     let mut lines = Vec::new();
     for row in start..start + visible {
         let entry = &picker.entries[picker.filtered[row]];
+        let display_name = display_names[row - start].as_str();
         let route = entry.active_option();
         let unavailable = route.is_some_and(|r| !r.available);
         let limited = route.is_some_and(|r| route_detail_is_limited(&r.detail));
@@ -534,7 +615,7 @@ pub(super) fn model_suggestion_lines(
             format!(
                 "{} {}",
                 picker_row_marker(row == selected, unavailable, limited),
-                picker_entry_display_name(entry)
+                truncate_display(display_name, model_width)
             ),
             style,
         )];
@@ -543,19 +624,21 @@ pub(super) fn model_suggestion_lines(
         }
         if let Some(route) = route {
             let route_style = if row == selected { style } else { dim };
-            let name_width = display_width(&picker_entry_display_name(entry))
+            let name_width = display_width(display_name)
                 + if entry.is_current {
                     " current".len()
                 } else {
                     0
                 };
-            spans.push(Span::raw(" ".repeat(model_width - name_width)));
+            spans.push(Span::raw(
+                " ".repeat(model_width.saturating_sub(name_width)),
+            ));
             spans.push(Span::styled(
                 format!(
                     "  {}",
                     pad_left_display(
                         &route_provider_display(&route.provider, &route.api_method),
-                        provider_width,
+                        provider_width.saturating_sub(2),
                     )
                 ),
                 if row == selected && !picker.preview && picker.column == 1 {
@@ -566,7 +649,7 @@ pub(super) fn model_suggestion_lines(
             ));
             spans.push(Span::styled(" · ", dim));
             spans.push(Span::styled(
-                route_method_display(route),
+                truncate_display(&route_method_display(route), via_width),
                 if row == selected && !picker.preview && picker.column == 2 {
                     route_style.bold().underlined()
                 } else {
@@ -586,11 +669,16 @@ pub(super) fn model_suggestion_lines(
         lines.push(Line::from(spans));
     }
     if notice_rows > 0 {
-        lines.push(Line::from(Span::styled(notice.unwrap().0, dim)));
+        lines.push(Line::from(Span::styled(
+            truncate_display(&notice.unwrap().0, max_width),
+            dim,
+        )));
     }
     if hint_rows > 0 {
+        // The Ctrl+T target label leads the hint line so it stays fully
+        // visible after the width truncation; navigation text trails it.
         let filter = if !picker.preview && !picker.filter.is_empty() {
-            format!("Filter: {} · ", picker.filter)
+            format!(" · Filter: {} · ", picker.filter)
         } else {
             String::new()
         };
@@ -599,17 +687,19 @@ pub(super) fn model_suggestion_lines(
         } else {
             "↑↓ choose · Enter select · Esc cancel"
         };
-        let shortcuts = hint
-            .map(|hint| format!(" ·{}", hint.trim_start_matches(" keys:")))
-            .unwrap_or_default();
+        let line = format!(
+            "{}{}{}",
+            hint.unwrap_or_default().trim(),
+            filter,
+            navigation
+        );
         lines.push(Line::from(Span::styled(
-            format!("{filter}{navigation}{shortcuts}"),
+            truncate_display(&line, max_width),
             dim,
         )));
     }
     lines
 }
-
 pub(super) fn draw_inline_interactive(frame: &mut Frame, app: &dyn TuiState, area: Rect) {
     let picker = match app.inline_interactive_state() {
         Some(p) => p,
@@ -672,7 +762,7 @@ pub(super) fn draw_inline_interactive(frame: &mut Frame, app: &dyn TuiState, are
 
     // Hotkey hint sits ABOVE the picker box (outside its border) so the
     // shortcuts are always visible without competing with the column headers.
-    let keybind_hint = model_picker_top_hint(picker);
+    let keybind_hint = model_picker_top_hint(picker, app.model_picker_target());
     let hint_rows: u16 = if keybind_hint.is_some() && area.height > 3 {
         1
     } else {
@@ -690,7 +780,7 @@ pub(super) fn draw_inline_interactive(frame: &mut Frame, app: &dyn TuiState, are
         };
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                truncate_display(hint, area.width.saturating_sub(1) as usize),
+                truncate_display(&hint, area.width.saturating_sub(1) as usize),
                 Style::default().fg(rgb(120, 120, 150)).italic(),
             ))),
             hint_area,

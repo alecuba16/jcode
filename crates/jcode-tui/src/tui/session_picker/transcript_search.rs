@@ -97,7 +97,6 @@ pub(super) fn literal_metadata_rank(index: &str, tokens: &[String]) -> SearchRan
 
 #[expect(dead_code)]
 #[cfg(test)]
-// Retired by the master search rework; kept for the transcript search tests.
 #[allow(dead_code)]
 pub(super) fn exact_metadata_field(session: &SessionInfo, query: &str) -> bool {
     [&session.title, &session.short_name, &session.id]
@@ -129,7 +128,6 @@ pub(super) fn lowercase_field(field: &str) -> std::borrow::Cow<'_, str> {
 impl SearchRank {
     #[expect(dead_code)]
     #[cfg(test)]
-    // Retired by the master search rework; kept for the transcript search tests.
     #[allow(dead_code)]
     pub(super) fn with_intent_terms(mut self, terms: usize) -> Self {
         self.intent_terms = terms;
@@ -327,7 +325,6 @@ fn build_candidates(
 /// has not ranked yet. Uses the already lowercased intent fields.
 #[expect(dead_code)]
 #[cfg(test)]
-// Retired by the master search rework; kept for the transcript search tests.
 #[allow(dead_code)]
 pub(super) fn metadata_source_weight(
     intent_fields: &[&str],
@@ -723,7 +720,6 @@ impl TranscriptSearch {
     /// Rarity weights for the current query, once the worker computed them.
     #[expect(dead_code)]
     #[cfg(test)]
-    // Retired by the master search rework; kept for the transcript search tests.
     #[allow(dead_code)]
     pub(super) fn idf(&self) -> &[u32] {
         self.idf.get().map_or(&[], Vec::as_slice)

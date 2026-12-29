@@ -145,6 +145,7 @@ async fn mock_chat_with_headers(
                 pin,
                 "test/model".into(),
                 false,
+                "openrouter::quota-test-scope".into(),
                 None,
             )
             .await;

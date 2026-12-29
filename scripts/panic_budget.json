@@ -1,5 +1,5 @@
 {
-  "total": 167,
+  "total": 169,
   "tracked_files": {
     "crates/jcode-app-core/examples/tool_projection_probe.rs": 1,
     "crates/jcode-app-core/src/agent/provider.rs": 1,
@@ -52,9 +52,10 @@
     "crates/jcode-tui/src/tui/app/auth_remote/onboarding.rs": 1,
     "crates/jcode-tui/src/tui/app/auth_remote/picker.rs": 1,
     "crates/jcode-tui/src/tui/app/commands_cloud.rs": 2,
+    "crates/jcode-tui/src/tui/app/inline_interactive/target.rs": 1,
     "crates/jcode-tui/src/tui/app/usage_reset.rs": 1,
     "crates/jcode-tui/src/tui/ui_header/account_router.rs": 1,
-    "crates/jcode-tui/src/tui/ui_inline_interactive.rs": 1,
+    "crates/jcode-tui/src/tui/ui_inline_interactive.rs": 2,
     "crates/jcode-tui/src/tui/ui_input.rs": 1,
     "crates/jcode-voice/src/speech.rs": 1,
     "src/bin/memory_recall_bench.rs": 14,

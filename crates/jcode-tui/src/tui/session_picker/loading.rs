@@ -2800,13 +2800,6 @@ pub(super) fn load_codex_external_preview(path: &Path) -> Option<ExternalPreview
     out.non_empty()
 }
 
-// Dead in both builds since the live layout rework; kept for the preview tests.
-#[allow(dead_code)]
-pub(super) fn load_codex_preview(session_id: &str) -> Option<Vec<PreviewMessage>> {
-    let path = find_codex_session_file(session_id)?;
-    load_codex_preview_from_path(&path)
-}
-
 pub(super) fn load_codex_external_preview_by_id(session_id: &str) -> Option<ExternalPreview> {
     load_codex_external_preview(&find_codex_session_file(session_id)?)
 }
@@ -3039,12 +3032,6 @@ fn load_external_cursor_sessions(scan_limit: usize) -> Vec<SessionInfo> {
         .into_iter()
         .flatten()
         .collect()
-}
-
-// Dead in both builds since the live layout rework; kept for the preview tests.
-#[allow(dead_code)]
-pub(super) fn load_cursor_preview_from_path(path: &Path) -> Option<Vec<PreviewMessage>> {
-    load_cursor_external_preview(path).map(|preview| preview.messages)
 }
 
 pub(super) fn load_cursor_external_preview(path: &Path) -> Option<ExternalPreview> {

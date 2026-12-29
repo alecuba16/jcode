@@ -77,6 +77,7 @@ fn config_header_overrides_apply_on_the_wire_and_replace_built_in_user_agent() {
             Arc::new(Mutex::new(None)),
             "m".to_string(),
             false,
+            "openrouter::header-test-scope".to_string(),
             None,
         )
         .await;
@@ -141,6 +142,7 @@ fn empty_config_header_overrides_keep_default_headers() {
             Arc::new(Mutex::new(None)),
             "m".to_string(),
             false,
+            "openrouter::header-test-scope".to_string(),
             None,
         )
         .await;
@@ -491,6 +493,7 @@ fn random_header_candidates_rotate_on_the_wire_and_beat_static() {
                 Arc::new(Mutex::new(None)),
                 "m".to_string(),
                 false,
+                "openrouter::header-test-scope".to_string(),
                 None,
             )
             .await;
@@ -560,6 +563,7 @@ fn random_header_rotation_window_holds_pick_across_requests() {
                 Arc::new(Mutex::new(None)),
                 "m".to_string(),
                 false,
+                "openrouter::header-test-scope".to_string(),
                 None,
             )
             .await;
@@ -629,6 +633,7 @@ fn disabled_rotation_sends_no_random_header() {
             Arc::new(Mutex::new(None)),
             "m".to_string(),
             false,
+            "openrouter::header-test-scope".to_string(),
             None,
         )
         .await;
