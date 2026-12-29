@@ -336,6 +336,11 @@ pub(super) async fn run_stream_with_retries(
     api_base: String,
     auth: ProviderAuth,
     send_openrouter_headers: bool,
+    http_header_overrides: HeaderMap,
+    random_header_candidates: std::sync::Arc<std::collections::BTreeMap<String, Vec<String>>>,
+    random_header_rotation: std::sync::Arc<
+        std::sync::Mutex<jcode_base::provider_catalog::RandomHeaderRotation>,
+    >,
     conversation_id: String,
     mut request: Value,
     azure_responses: bool,
@@ -409,11 +414,25 @@ pub(super) async fn run_stream_with_retries(
             request["model"].as_str().unwrap_or(&model),
             request["service_tier"].as_str(),
         );
+        // Build this attempt's effective headers: static overrides with the
+        // rotated random candidates layered on top. Built per attempt so each
+        // retry counts as its own request toward the rotation window.
+        let attempt_headers = {
+            let mut rotation = random_header_rotation
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            jcode_base::provider_catalog::effective_provider_http_header_overrides(
+                &http_header_overrides,
+                &random_header_candidates,
+                &mut rotation,
+            )
+        };
         let result = stream_response(
             attempt_client,
             api_base.clone(),
             auth.clone(),
             send_openrouter_headers,
+            attempt_headers,
             &conversation_id,
             &mut request,
             can_adjust_limit && attempt == 0,
@@ -504,6 +523,7 @@ async fn stream_response(
     api_base: String,
     auth: ProviderAuth,
     send_openrouter_headers: bool,
+    http_header_overrides: HeaderMap,
     conversation_id: &str,
     request: &mut Value,
     can_adjust_limit: bool,
@@ -553,6 +573,12 @@ async fn stream_response(
     }
     req = apply_opencode_session_header(req, &api_base, conversation_id);
     req = apply_grok_cli_turn_headers(req, &auth, &model, conversation_id);
+    // Config-driven overrides apply last so they win over every built-in
+    // header, including the kimi coding-agent User-Agent and the client's
+    // default User-Agent.
+    if !http_header_overrides.is_empty() {
+        req = req.headers(http_header_overrides);
+    }
 
     // Clone only headers and transport, before serializing the (possibly very
     // large) conversation. Taking this builder makes the correction single-use.
