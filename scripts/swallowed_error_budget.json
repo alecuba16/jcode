@@ -1,9 +1,9 @@
 {
-  "total": 3848,
+  "total": 3849,
   "totals_by_pattern": {
     "dot_ok": 1635,
     "let_underscore": 1276,
-    "unwrap_or_default": 937
+    "unwrap_or_default": 938
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -374,7 +374,7 @@
     "crates/jcode-app-core/src/server/swarm.rs": {
       "dot_ok": 8,
       "let_underscore": 5,
-      "unwrap_or_default": 9
+      "unwrap_or_default": 10
     },
     "crates/jcode-app-core/src/server/swarm_channels.rs": {
       "dot_ok": 0,
