@@ -413,7 +413,8 @@ async fn sweep_stuck_swarm_members(
                 .and_then(|member| member.swarm_id.clone())
         };
         // A dead member cannot finish its assignments; release them through
-        // the same salvage path a disconnect-while-processing death uses.
+        // the same salvage path a disconnect-while-processing death uses. The
+        // `still_in_state` re-check skips a member that recovered in between.
         if let Some(ref swarm_id) = swarm_id {
             salvage_assignments_of_dead_member(
                 &session_id,
@@ -422,6 +423,7 @@ async fn sweep_stuck_swarm_members(
                 swarms_by_id,
                 swarm_plans,
                 swarm_coordinators,
+                Some((status, detail)),
             )
             .await;
         }
@@ -522,16 +524,13 @@ impl DeadMemberSalvage {
 }
 
 /// Requeue (or, past [`crate::plan::MAX_DEAD_ASSIGNEE_RECLAIMS`], fail) every
-/// non-terminal plan item assigned to `session_id`.
-///
-/// This is the eager counterpart to the assign-time stranded-task reclaim: a
-/// worker that crashes, stops, or leaves the swarm mid-task leaves its items
-/// `running`/`queued` and assigned to a corpse, where the scheduler cannot see
-/// them and a driving `run_plan` stalls into its transient-stall error.
-/// Salvaging at the moment the member dies converts that silent strand into
-/// normal queued work. Uses the same per-node reclaim counter and cap as the
-/// assign-time path so repeatedly lethal nodes fail loudly instead of cycling
-/// workers forever.
+/// non-terminal plan item assigned to `session_id`. Eager counterpart to the
+/// assign-time stranded-task reclaim: a worker that dies mid-task leaves its
+/// items assigned to a corpse, where the scheduler cannot see them and a
+/// driving `run_plan` stalls into its transient-stall error; salvaging at the
+/// moment the member dies converts that silent strand into normal queued work.
+/// Uses the same per-node reclaim counter and cap as the assign-time path so
+/// repeatedly lethal nodes fail loudly instead of cycling workers forever.
 fn salvage_plan_assignments_of(plan: &mut VersionedPlan, session_id: &str) -> DeadMemberSalvage {
     let now_ms = now_unix_ms();
     let mut outcome = DeadMemberSalvage::default();
@@ -584,6 +583,18 @@ fn salvage_plan_assignments_of(plan: &mut VersionedPlan, session_id: &str) -> De
 /// broadcast the plan change, and notify the swarm coordinator so the death is
 /// visible instead of silent. No-ops (and skips all I/O) when the member held
 /// no non-terminal assignments.
+///
+/// `still_in_state` re-reads the member and skips the salvage when it no
+/// longer carries that (status, detail), so a member that recovered between
+/// the sweep's status update and the salvage keeps its running assignments.
+/// Lock order: the members read guard is taken before the plans write lock
+/// and held through the salvage, matching the members-before-plans order of
+/// `resolve_assignment_target_session`. The opposite order deadlocks when a
+/// member writer queues in between: the salvage waits behind the writer, the
+/// writer waits on the assignment's held read guard, and the assignment waits
+/// on the plan lock the salvage holds (greptile PRRT_kwDOQz8JRs7KIdiz).
+/// Holding the guard also keeps the check protected: a status change needs
+/// the members write lock, which cannot be granted while it is held.
 pub(super) async fn salvage_assignments_of_dead_member(
     session_id: &str,
     swarm_id: &str,
@@ -591,8 +602,18 @@ pub(super) async fn salvage_assignments_of_dead_member(
     swarms_by_id: &Arc<RwLock<HashMap<String, HashSet<String>>>>,
     swarm_plans: &Arc<RwLock<HashMap<String, VersionedPlan>>>,
     swarm_coordinators: &Arc<RwLock<HashMap<String, String>>>,
+    still_in_state: Option<(&str, &str)>,
 ) -> DeadMemberSalvage {
     let outcome = {
+        // Members first, plans second, same as the assignment path.
+        let members = swarm_members.read().await;
+        if let Some((want_status, want_detail)) = still_in_state
+            && !members.get(session_id).is_some_and(|member| {
+                member.status == want_status && member.detail.as_deref() == Some(want_detail)
+            })
+        {
+            return DeadMemberSalvage::default();
+        }
         let mut plans = swarm_plans.write().await;
         match plans.get_mut(swarm_id) {
             Some(plan) => salvage_plan_assignments_of(plan, session_id),
@@ -869,6 +890,7 @@ pub(super) async fn refresh_swarm_task_staleness(
             swarms_by_id,
             swarm_plans,
             swarm_coordinators,
+            None,
         )
         .await;
     }
@@ -1369,6 +1391,7 @@ pub(super) async fn remove_session_from_swarm(
         swarms_by_id,
         swarm_plans,
         swarm_coordinators,
+        None,
     )
     .await;
     remove_plan_participant(swarm_id, session_id, swarm_plans).await;
@@ -1577,16 +1600,14 @@ fn member_awaits_unrestored_notice(member: &SwarmMember) -> bool {
 }
 
 /// Tell `owner_session_id` about idle headless workers that the last server
-/// restart stopped (issue #1651).
-///
-/// No headless process survives a restart, so an idle worker loads as
-/// `stopped`. A TUI member re-marks itself ready on subscribe, but a headless
-/// worker has nothing to re-attach, so without this its coordinator only
-/// learns it is gone by polling the member list. Called when a session attaches
-/// (subscribe or resume): workers that report back to it, or whose swarm it
-/// coordinates, are listed in one model-facing interrupt and a best-effort UI
-/// notification. Acknowledge only accepted model delivery, so an unavailable
-/// owner can retry on reconnect. Returns the number of workers reported.
+/// restart stopped (issue #1651). No headless process survives a restart, so an
+/// idle worker loads as `stopped`; a TUI member re-marks itself ready on
+/// subscribe, but a headless worker cannot re-attach, so without this its
+/// coordinator only learns it is gone by polling the member list.
+/// Called on attach (subscribe or resume): workers reporting back to it, or
+/// whose swarm it coordinates, are listed in one model-facing interrupt plus a
+/// best-effort UI notification. Acknowledge only accepted model delivery, so an
+/// unavailable owner can retry on reconnect. Returns the number reported.
 pub(super) async fn notify_owner_of_unrestored_idle_workers(
     owner_session_id: &str,
     swarm_state: &SwarmState,
