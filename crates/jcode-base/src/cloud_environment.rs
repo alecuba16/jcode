@@ -366,17 +366,19 @@ fn lock_private(base: &Path, relative: &Path) -> Result<std::fs::File> {
                     | libc::O_NONBLOCK,
                 0o600,
             );
-            match file {
-                Ok(file) => break file,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    ensure!(
-                        std::time::Instant::now() < deadline,
-                        "private state lock timed out"
-                    );
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                Err(_) => bail!("cannot lock private state"),
+            if let Ok(file) = file {
+                break file;
             }
+            let error = file.unwrap_err();
+            ensure!(
+                error.kind() == std::io::ErrorKind::NotFound,
+                "cannot lock private state"
+            );
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "private state lock timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         };
         ensure!(file.metadata()?.is_file(), "invalid private lock");
         while let Err(error) = jcode_sys::flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
@@ -613,7 +615,17 @@ mod tests {
     impl HomeGuard {
         fn set(path: &Path) -> Self {
             let previous = jcode_env::var_os("JCODE_HOME");
-            crate::env::set_var("JCODE_HOME", path);
+            // Resolve symlinked path components (e.g. macOS TMPDIR under
+            // /tmp -> private/tmp or /var -> private/var) before the private
+            // state helpers reject the home as untrusted: checked_path denies
+            // every symlinked component of the absolute base by design, and
+            // tempfile() hands back the unresolved TMPDIR path. Project roots
+            // go through canonicalize() inside environment_relative for the
+            // same reason.
+            crate::env::set_var(
+                "JCODE_HOME",
+                path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
+            );
             Self(previous)
         }
     }
@@ -648,12 +660,12 @@ mod tests {
             Some("opaque-test-value")
         );
         let relative = environment_relative(project.path()).unwrap();
-        replace_private(
-            home.path(),
-            &relative,
-            br#"{"TEST_TOKEN":"bad\u0000value"}"#,
-        )
-        .unwrap();
+        // Direct private-file calls bypass JCODE_HOME, so pass the same
+        // canonical home HomeGuard recorded: a symlinked TMPDIR component
+        // (e.g. /var -> /private/var on macOS) would otherwise be rejected by
+        // the private-state path checks before the invalid value is written.
+        let home = home.path().canonicalize().unwrap();
+        replace_private(&home, &relative, br#"{"TEST_TOKEN":"bad\u0000value"}"#).unwrap();
         assert!(load_environment(&subdirectory).is_err());
     }
     #[test]
@@ -720,6 +732,37 @@ mod tests {
         assert!(save_environment(&nested, "TEST_TOKEN", "test-value").unwrap());
         drop(guard);
         assert!(jcode_sys::try_lock_exclusive(&contender).unwrap());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn concurrent_first_time_lock_creation_survives_openat_enoent() {
+        // macOS openat(2) with O_CREAT can return ENOENT while another thread
+        // is mid-creation of the same new lock file; lock_private must retry
+        // instead of failing (reproduced standalone at ~8% of racing opens).
+        let _guard = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _home = HomeGuard::set(home.path());
+        let rounds = 40;
+        for round in 0..rounds {
+            let project = tempfile::tempdir().unwrap();
+            std::fs::create_dir(project.path().join(".git")).unwrap();
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    let barrier = &barrier;
+                    let project = project.path();
+                    scope.spawn(move || {
+                        barrier.wait();
+                        lock_workspace_hydration(project).unwrap();
+                    });
+                }
+            });
+            let relative = environment_relative(project.path())
+                .unwrap()
+                .with_extension("hydrate.lock");
+            assert!(home.path().join(relative).exists(), "round {round}");
+        }
     }
 
     #[test]
