@@ -133,27 +133,68 @@ impl App {
 }
 
 /// Auto-retry was disabled after a turn was already held for resend.
-/// The queued turn will never resend; put the prompt back in the input box
-/// instead of dropping it. `restore_failed_input_to_box` keeps any draft the
-/// user started meanwhile.
+/// The queued turn will never resend automatically; keep its payload as
+/// held input the user must act on instead of dropping it.
+/// `restore_failed_input_to_box` keeps any draft the user started meanwhile.
 pub(super) fn drop_pending_remote_retry(app: &mut App) -> bool {
-    if app
-        .rate_limit_pending_message
-        .as_ref()
-        .is_some_and(|pending| pending.is_system)
-    {
-        app.rate_limit_pending_message = None;
-    } else {
-        // Full restore: `restore_terminal_remote_retry_input` puts the text
-        // and the consumed image attachments back so the user can resend.
-        app.restore_terminal_remote_retry_input();
+    let mut pending = app.rate_limit_pending_message.take();
+    // The armed hold is being torn down with the pending turn; a stale reset
+    // deadline without a pending message is disarmed anyway on the next tick.
+    app.rate_limit_reset = None;
+    let pending_is_hidden_reminder = pending.as_ref().is_some_and(|pending| {
+        // `is_system` alone cannot decide disposability: a dispatched queued
+        // follow-up is also `is_system`, and `process_remote_followups` can
+        // hand it a `system_reminder` alongside its human text. Only shapes
+        // with no human payload are disposable here: empty content (the
+        // hidden reminder carrier), poke-only content (machine-owned
+        // continuation the poke loop re-arms), and no images. Anything else
+        // is human input the queue owns and must survive (greptile
+        // PRRT_kwDOQz8JRs7J84jd).
+        let human_text =
+            !pending.content.trim().is_empty() && !commands::is_poke_message(&pending.content);
+        pending.is_system && pending.images.is_empty() && !human_text
+    });
+    match (pending.take(), pending_is_hidden_reminder) {
+        (None, _) => {}
+        (Some(_), true) => {
+            app.rate_limit_pending_message = None;
+        }
+        (Some(pending), false) if pending.is_system => {
+            // A dispatched queued human follow-up (`is_system` with user
+            // text and/or images): `last_submitted_input` was never
+            // populated for queued sends, so the restore path cannot
+            // recover it. Keep it as one held record, NOT on
+            // `queued_messages`: that queue is the automatic send path
+            // (`process_remote_followups` drains it whenever the client is
+            // idle and resends with `retry_attempts = 0`, no delay, no
+            // attempt limit), which is exactly the resend loop auto-retry
+            // being disabled promised to prevent (greptile
+            // PRRT_kwDOQz8JRs7KIdGY). The user resends when ready.
+            // The composer merge is wrong for this payload: restoring the
+            // text into the box but appending its image markers to whatever
+            // draft the user typed meanwhile sends unrelated images with
+            // that draft. `hold_hosted_input` keeps text and images in one
+            // record, separate from the draft until the user recalls it
+            // (greptile PRRT_kwDOQz8JRs7KJK1-).
+            // The reminder riding along with the failed turn is dropped:
+            // requeueing it in `hidden_queued_system_messages` would let the
+            // followup drain auto-send a continuation turn anyway, and the
+            // failed turn's error already invalidated that continuation.
+            app.hold_hosted_input(pending.content, pending.images);
+        }
+        (Some(pending), false) => {
+            // Full restore: `restore_terminal_remote_retry_input` puts the text
+            // and the consumed image attachments back so the user can resend.
+            app.rate_limit_pending_message = Some(pending);
+            app.restore_terminal_remote_retry_input();
+        }
     }
     if matches!(app.status, ProcessingStatus::WaitingForNetwork { .. }) {
         app.status = ProcessingStatus::Idle;
         app.status_detail = None;
     }
     // `restore_terminal_remote_retry_input` already put the failed input
-    // back; this catches the system-message path and keeps any new draft.
+    // back; this catches the system-message paths and keeps any new draft.
     app.restore_failed_input_to_box();
     app.push_display_message(DisplayMessage::system(
         "Auto-retry disabled; not resending pending remote message.".to_string(),

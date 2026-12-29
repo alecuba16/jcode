@@ -3,7 +3,7 @@
   "tracked_files": {
     "crates/jcode-app-core/src/agent_tests.rs": 3254,
     "crates/jcode-app-core/src/server/client_lifecycle_tests.rs": 1485,
-    "crates/jcode-app-core/src/server/client_state_tests.rs": 1536,
+    "crates/jcode-app-core/src/server/client_state_tests.rs": 1534,
     "crates/jcode-app-core/src/server/comm_session_tests.rs": 1271,
     "crates/jcode-app-core/src/server/provider_control_tests.rs": 1310,
     "crates/jcode-app-core/src/server/swarm_owner_tests.rs": 1261,
@@ -28,7 +28,7 @@
     "crates/jcode-provider-openrouter-runtime/src/openrouter_tests/per_model_extra_body_tests.rs": 1333,
     "crates/jcode-tui/src/tui/app/commands_cloud_tests.rs": 1288,
     "crates/jcode-tui/src/tui/app/decision_tests.rs": 1303,
-    "crates/jcode-tui/src/tui/app/remote/server_events/hosted_input_tests.rs": 1248,
+    "crates/jcode-tui/src/tui/app/remote/server_events/hosted_input_tests.rs": 1291,
     "crates/jcode-tui/src/tui/app/remote_tests.rs": 1232,
     "crates/jcode-tui/src/tui/app/tests.rs": 2093,
     "crates/jcode-tui/src/tui/app/tests/commands_accounts_01/part_01.rs": 1561,
