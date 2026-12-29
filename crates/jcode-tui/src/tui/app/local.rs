@@ -718,9 +718,10 @@ pub(super) fn record_turn_stream_window(app: &mut App) {
 pub(super) fn finish_turn(app: &mut App) {
     app.remember_terminal_title_work();
     // A memory-optimize pass that reached turn end committed successfully:
-    // drop its pre-pass snapshot instead of restoring it.
-    if let Some(backup) = app.memory_optimize.backup.take() {
-        backup.discard();
+    // drop its undo journal instead of rolling it back.
+    if app.memory_optimize.armed {
+        app.memory_optimize.armed = false;
+        crate::memory::discard();
     }
     let elapsed = app.visible_turn_elapsed();
     record_turn_stream_window(app);
