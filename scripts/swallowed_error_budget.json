@@ -1,8 +1,8 @@
 {
-  "total": 3812,
+  "total": 3811,
   "totals_by_pattern": {
     "dot_ok": 1611,
-    "let_underscore": 1272,
+    "let_underscore": 1271,
     "unwrap_or_default": 929
   },
   "tracked_files": {
@@ -1349,11 +1349,6 @@
     "crates/jcode-base/src/soft_interrupt_store.rs": {
       "dot_ok": 0,
       "let_underscore": 2,
-      "unwrap_or_default": 0
-    },
-    "crates/jcode-base/src/sponsors/provenance.rs": {
-      "dot_ok": 0,
-      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/subscription_api.rs": {
