@@ -31,6 +31,8 @@ mod openers;
 mod preview;
 #[path = "inline_interactive/preview_request.rs"]
 mod preview_request;
+#[path = "inline_interactive/sidecar_hotkey.rs"]
+mod sidecar_hotkey;
 #[path = "inline_interactive/target.rs"]
 mod target;
 use helpers::{
@@ -2098,50 +2100,6 @@ impl App {
         )
     }
 
-    /// When a runtime model-picker preview is visible, route its favorite/default
-    /// hotkeys to the focused picker handler. Returns true if the key was consumed.
-    pub(super) fn model_picker_preview_hotkey(
-        &mut self,
-        code: KeyCode,
-        modifiers: KeyModifiers,
-    ) -> Result<bool> {
-        let active = self
-            .inline_interactive_state
-            .as_ref()
-            .map(|picker| picker.preview && picker_is_runtime_model_picker(picker))
-            .unwrap_or(false);
-        if !active {
-            return Ok(false);
-        }
-        // Use Ctrl+O (set default), Ctrl+N (toggle favorite), and Ctrl+T (cycle
-        // the assignment target) so the picker preview no longer steals Ctrl+B /
-        // Ctrl+F / Alt+F, which are the tmux prefix and readline word-navigation
-        // keys users rely on while editing the `/model` command line. Cycling
-        // favorites stays on Shift+Tab. Outside the picker Ctrl+T toggles queue
-        // mode; the preview shadows it only while it is visible. Memory-model
-        // marking uses Alt+M: in legacy terminal encoding (without the kitty
-        // keyboard protocol) Ctrl+M sends the same byte as Enter (\r), so it can
-        // never be distinguished from a plain confirm press.
-        let is_default =
-            modifiers.contains(KeyModifiers::CONTROL) && key_char_eq_ignore_ascii_case(code, 'o');
-        let is_favorite =
-            modifiers.contains(KeyModifiers::CONTROL) && key_char_eq_ignore_ascii_case(code, 'n');
-        // macOS terminals with the default Option behavior insert Option+M as
-        // `µ` (no ALT modifier); map it back so the advertised Alt+M works the
-        // same way the global side-panel toggle does.
-        let is_memory = (modifiers.contains(KeyModifiers::ALT)
-            && key_char_eq_ignore_ascii_case(code, 'm'))
-            || crate::tui::keybind::shortcut_char_for_macos_option_key(code, modifiers)
-                == Some('m');
-        let is_cycle_target =
-            modifiers.contains(KeyModifiers::CONTROL) && key_char_eq_ignore_ascii_case(code, 't');
-        if is_default || is_favorite || is_memory || is_cycle_target {
-            self.handle_inline_interactive_key(code, modifiers)?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
     pub(super) fn handle_inline_interactive_preview_key(
         &mut self,
         code: &KeyCode,
@@ -3569,6 +3527,11 @@ impl App {
                 // macOS default Option behavior inserts `µ` (no ALT modifier);
                 // the fallback maps it back, matching the global toggle.
                 self.toggle_selected_model_memory();
+            }
+            code if modifiers.contains(KeyModifiers::ALT)
+                && key_char_eq_ignore_ascii_case(code, 's') =>
+            {
+                self.set_selected_model_as_sidecar();
             }
             KeyCode::Enter => {
                 // Snapshot the selection and drop the picker borrow first: the

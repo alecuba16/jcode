@@ -16,7 +16,7 @@ fn queue_for_reconnect_expands_and_consumes_file_chips() {
 
     app.set_input_for_test("review @notes.md".to_string());
     app.file_chips.push(file.clone());
-    super::super::queue_message_for_reconnect(&mut app);
+    super::super::disconnected_input::queue_message_for_reconnect(&mut app);
 
     assert_eq!(
         app.queued_messages.len(),
