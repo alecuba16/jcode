@@ -3,7 +3,7 @@
   "tracked_files": {
     "crates/jcode-app-core/src/agent_tests.rs": 3142,
     "crates/jcode-app-core/src/server/client_lifecycle_tests.rs": 1481,
-    "crates/jcode-app-core/src/server/client_state_tests.rs": 1532,
+    "crates/jcode-app-core/src/server/client_state_tests.rs": 1523,
     "crates/jcode-app-core/src/server/comm_session_tests.rs": 1271,
     "crates/jcode-app-core/src/server/provider_control_tests.rs": 1310,
     "crates/jcode-app-core/src/server/swarm_owner_tests.rs": 1261,
