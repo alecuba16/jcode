@@ -171,6 +171,8 @@ async fn forked_session_accepts_a_prompt_on_the_requesting_connection() {
             id: Some(json!(1)),
             method: Some("session/fork".into()),
             params: json!({"sessionId": parent_id}),
+            result: None,
+            error: None,
         })
         .await
         .expect("fork should attach");
@@ -195,6 +197,8 @@ async fn forked_session_accepts_a_prompt_on_the_requesting_connection() {
                     }}
                 ]
             }),
+            result: None,
+            error: None,
         })
         .await
         .expect("prompt should be accepted");
@@ -1023,6 +1027,8 @@ mod reconnect {
             id: Some(json!(3)),
             method: Some("session/set_config_option".into()),
             params: json!({"sessionId": SESSION, "configId": CONFIG_ID_MODEL, "value": "picked"}),
+            result: None,
+            error: None,
         };
         let (result, _conn) = timed(async {
             tokio::join!(harness.runtime.handle_set_config_option(message), daemon)
@@ -1055,6 +1061,8 @@ mod reconnect {
             id: Some(json!(4)),
             method: Some("session/set_config_option".into()),
             params: json!({"sessionId": SESSION, "configId": CONFIG_ID_EFFORT, "value": "high"}),
+            result: None,
+            error: None,
         };
         timed(harness.runtime.handle_set_config_option(message))
             .await
@@ -1090,6 +1098,8 @@ mod reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -1659,6 +1669,15 @@ mod poke_reconnect {
                 .await
         }
 
+        /// Run an ordinary prompt with the same ownership claim run_prompt
+        /// takes, mirroring the reconnect module's helper.
+        async fn prompt(&self, session: &Arc<DaemonSession>) -> Result<()> {
+            session.prompt_running.store(true, Ordering::SeqCst);
+            self.runtime
+                .run_prompt(json!(7), Arc::clone(session), "hello".into(), vec![], None)
+                .await
+        }
+
         async fn next_output(&mut self) -> Value {
             let mut line = String::new();
             self.output.read_line(&mut line).await.unwrap();
@@ -1859,6 +1878,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -1975,6 +1996,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -2131,6 +2154,8 @@ mod poke_reconnect {
                     id: None,
                     method: Some("session/cancel".into()),
                     params: json!({"sessionId": SESSION}),
+                    result: None,
+                    error: None,
                 })
                 .await
                 .unwrap();
@@ -2181,6 +2206,48 @@ mod poke_reconnect {
         .await;
         result.expect("the next prompt must run normally");
         let response = timed(harness.next_output()).await;
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+    }
+
+    /// A `tool_done` event must retire only the elicitations its tool call
+    /// opened, and still reach the client as a `tool_call_update` with the
+    /// tool's completed status and output. Swallowing it left tools showing
+    /// as running forever.
+    #[tokio::test]
+    async fn tool_done_retires_its_elicitation_and_keeps_its_result() {
+        let mut harness = Harness::new();
+        let (session, mut conn) = harness.session().await;
+
+        let daemon = async {
+            let Request::Message { id, .. } = conn.read().await else {
+                panic!("expected the prompt message");
+            };
+            conn.write(json!({"type": "ack", "id": id})).await;
+            conn.write(json!({
+                "type": "tool_done", "id": "tool-1",
+                "name": "read_file", "output": "file contents",
+            }))
+            .await;
+            conn.write(json!({"type": "done", "id": id})).await;
+            conn
+        };
+        let (result, _conn) = timed(async { tokio::join!(harness.prompt(&session), daemon) }).await;
+        result.expect("the prompt must complete");
+
+        let update = timed(harness.next_output()).await;
+        assert_eq!(update["method"], "session/update");
+        assert_eq!(
+            update["params"]["update"]["sessionUpdate"],
+            "tool_call_update"
+        );
+        assert_eq!(update["params"]["update"]["toolCallId"], "tool-1");
+        assert_eq!(update["params"]["update"]["status"], "completed");
+        assert_eq!(
+            update["params"]["update"]["content"][0]["content"]["text"],
+            "file contents"
+        );
+        let response = timed(harness.next_output()).await;
+        assert_eq!(response["id"], 7);
         assert_eq!(response["result"]["stopReason"], "end_turn");
     }
 }

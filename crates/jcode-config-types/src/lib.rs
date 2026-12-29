@@ -670,7 +670,11 @@ pub struct NamedProviderModelConfig {
     pub reasoning_effort: Option<String>,
     /// Human-friendly display name shown in the `/model` picker instead of the
     /// raw model id. Mirrors opencode's per-model `name` field.
-    #[serde(default, alias = "name", skip_serializing_if = "Option::is_none")]
+    ///
+    /// `name` below carries the same meaning for the runtime display-name map;
+    /// both are consulted, so the serde aliases are kept disjoint and each TOML
+    /// key maps to exactly one field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(
         default,
@@ -711,7 +715,6 @@ pub struct NamedProviderModelConfig {
     /// cosmetic: requests still send `id`, and filtering matches both spellings.
     #[serde(
         default,
-        alias = "display_name",
         alias = "display-name",
         alias = "label",
         skip_serializing_if = "Option::is_none"
@@ -1457,6 +1460,14 @@ pub struct FeatureConfig {
     /// Fold large tool output once at capture; sent history stays frozen, so
     /// prompt caches stay valid (default: false).
     pub output_folding: bool,
+    /// Enable the ask_user decision chooser (default: true). When disabled,
+    /// ask_user never blocks: the tool tells the agent the chooser is off so
+    /// it asks in plain text instead.
+    pub decisions: bool,
+    /// How long ask_user waits for the user before auto-picking the first
+    /// option, in seconds. `0` (default) blocks forever until the user
+    /// answers, the client disconnects, or the turn is shut down.
+    pub decision_timeout_secs: u64,
     /// Update channel: "stable" (default), "preview" (v1 previews), or "main" (latest commits).
     pub update_channel: UpdateChannel,
     /// Run sessions on the serverless runtime. `None` = never chose (off).
@@ -1478,6 +1489,8 @@ impl Default for FeatureConfig {
             persist_memory_injections: false,
             kv_cache_miss_notices: true,
             output_folding: false,
+            decisions: true,
+            decision_timeout_secs: 0,
             update_channel: UpdateChannel::default(),
             serverless: None,
         }

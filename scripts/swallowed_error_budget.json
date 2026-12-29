@@ -1,9 +1,9 @@
 {
-  "total": 3959,
+  "total": 3973,
   "totals_by_pattern": {
-    "dot_ok": 1691,
-    "let_underscore": 1301,
-    "unwrap_or_default": 967
+    "dot_ok": 1694,
+    "let_underscore": 1311,
+    "unwrap_or_default": 968
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -183,7 +183,7 @@
     },
     "crates/jcode-app-core/src/server/client_actions.rs": {
       "dot_ok": 2,
-      "let_underscore": 42,
+      "let_underscore": 44,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/server/client_comm_channels.rs": {
@@ -208,7 +208,7 @@
     },
     "crates/jcode-app-core/src/server/client_lifecycle.rs": {
       "dot_ok": 0,
-      "let_underscore": 29,
+      "let_underscore": 32,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/server/client_lifecycle_logging.rs": {
@@ -979,7 +979,7 @@
     "crates/jcode-base/src/config/config_file.rs": {
       "dot_ok": 4,
       "let_underscore": 4,
-      "unwrap_or_default": 3
+      "unwrap_or_default": 4
     },
     "crates/jcode-base/src/config/env_overrides.rs": {
       "dot_ok": 2,
@@ -1369,6 +1369,11 @@
     "crates/jcode-base/src/soft_interrupt_store.rs": {
       "dot_ok": 0,
       "let_underscore": 2,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-base/src/sponsors/provenance.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/subscription_api.rs": {
@@ -2512,7 +2517,7 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/commands.rs": {
-      "dot_ok": 3,
+      "dot_ok": 6,
       "let_underscore": 12,
       "unwrap_or_default": 20
     },
@@ -2589,6 +2594,11 @@
     "crates/jcode-tui/src/tui/app/debug_script.rs": {
       "dot_ok": 1,
       "let_underscore": 4,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-tui/src/tui/app/decision_osc9.rs": {
+      "dot_ok": 0,
+      "let_underscore": 2,
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/dictation.rs": {
@@ -2753,7 +2763,7 @@
     },
     "crates/jcode-tui/src/tui/app/remote/key_handling/key_events.rs": {
       "dot_ok": 0,
-      "let_underscore": 1,
+      "let_underscore": 2,
       "unwrap_or_default": 0
     },
     "crates/jcode-tui/src/tui/app/remote/reconnect.rs": {
@@ -3225,6 +3235,11 @@
       "dot_ok": 1,
       "let_underscore": 13,
       "unwrap_or_default": 5
+    },
+    "src/cli/acp/elicitation.rs": {
+      "dot_ok": 0,
+      "let_underscore": 1,
+      "unwrap_or_default": 0
     },
     "src/cli/acp/event_mapper.rs": {
       "dot_ok": 0,
