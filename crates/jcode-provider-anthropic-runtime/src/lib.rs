@@ -513,6 +513,27 @@ impl AnthropicProvider {
             jcode_provider_core::DualAuthProvider::Anthropic,
         );
         let direct_transport = DirectTransportConfig::from_env();
+        // Register (not replace) this runtime's captured scope: another
+        // session's live transport keeps serving under its own identity, so
+        // base-side lookups union both instead of redirecting to the newest
+        // construction (greptile KJSVQ). The scope comes from THIS
+        // transport's snapshot, not from `anthropic_catalog_scope_for_route`,
+        // which would return whichever scope registered before this one.
+        let captured_scope = {
+            let effective = direct_transport
+                .headers
+                .as_ref()
+                .ok()
+                .and_then(|headers| headers.get("x-api-key"))
+                .map(|value| value.as_bytes().to_vec())
+                .or_else(|| {
+                    load_anthropic_api_key()
+                        .ok()
+                        .map(|key| key.as_bytes().to_vec())
+                });
+            direct_transport.catalog_scope_digest(effective.as_deref().unwrap_or_default())
+        };
+        publish_active_anthropic_transport_catalog_scope(Some(captured_scope));
         let profile_api_key = jcode_env::var_os("JCODE_ANTHROPIC_API_BASE")
             .map(|_| load_anthropic_api_key().map_err(|err| format!("{err:#}")));
         let profile_models = active_anthropic_profile_models();
@@ -530,7 +551,6 @@ impl AnthropicProvider {
         }
         .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
 
-        // Trigger background usage fetch so extra_usage is known before first API call
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 handle.spawn(async {
@@ -952,12 +972,11 @@ impl AnthropicProvider {
             catalog::local_scope_for_route(true, None)
         } else {
             // The cache identity must hash the credential that actually signs
-            // direct catalog requests. A `[provider.headers]` x-api-key override
-            // (or a named-profile key) changes the account the catalog belongs
-            // to; hashing only the underlying ANTHROPIC_API_KEY would let a
-            // fresh catalog from the previous account suppress discovery for
-            // the new one. The digest is a hash, never the key itself.
-            use sha2::{Digest, Sha256};
+            // direct catalog requests (a `[provider.headers]` x-api-key override
+            // changes the account the catalog belongs to) plus the configured
+            // random-header candidates and rotation window, so a changed
+            // candidate file or rotation setting cannot reuse the previous
+            // catalog. The digest is a hash, never the key itself.
             let effective = self
                 .direct_transport
                 .headers
@@ -970,10 +989,8 @@ impl AnthropicProvider {
                         .ok()
                         .map(|key| key.as_bytes().to_vec())
                 });
-            format!(
-                "api-key::{:x}",
-                Sha256::digest(effective.as_deref().unwrap_or_default())
-            )
+            self.direct_transport
+                .catalog_scope_digest(effective.as_deref().unwrap_or_default())
         }
     }
 

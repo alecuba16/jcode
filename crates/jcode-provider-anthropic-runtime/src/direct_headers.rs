@@ -226,4 +226,47 @@ impl DirectTransportConfig {
             &self.random_headers_rotation_state,
         ))
     }
+
+    /// Cache identity for the direct (API-key) catalog route: the effective
+    /// credential plus the configured random-header candidates and rotation
+    /// window. The stable configuration is hashed directly; no candidate is
+    /// drawn (drawing here would consume a rotation slot and could pick a
+    /// different value than the actual request). The digest is a hash, never
+    /// the key itself. Must stay in lockstep (same fields, same order, same
+    /// bytes) with `anthropic_catalog_scope_for_route` in jcode-base, which
+    /// hashes the same inputs straight from env/config.
+    pub(crate) fn catalog_scope_digest(&self, effective_key: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(effective_key);
+        hasher.update([0]);
+        hasher.update(self.random_headers_rotation_requests.to_le_bytes());
+        hasher.update([0]);
+        for (name, values) in self.random_headers.iter() {
+            hasher.update(name.trim().to_ascii_lowercase().as_bytes());
+            hasher.update([0]);
+            for value in values {
+                hasher.update(value.trim().as_bytes());
+                hasher.update([0]);
+            }
+        }
+        format!("api-key::{:x}", hasher.finalize())
+    }
+}
+
+/// Base re-resolves the API-key catalog scope from config on every lookup, so
+/// an edited random-header file mid-session could split readers from the
+/// transport's captured identity (greptile k5O). Each constructed runtime
+/// registers its own captured scope: base-side readers union across the
+/// registrations, so one provider's construction cannot redirect another
+/// session's catalog lookups (greptile KJSVQ). Tenants never call this.
+pub(crate) fn publish_active_anthropic_transport_catalog_scope(scope: Option<String>) {
+    match scope {
+        Some(scope) => {
+            jcode_base::provider::models::register_anthropic_transport_catalog_scope(scope)
+        }
+        // The transient clear before re-capture keeps the old identity from
+        // answering lookups while the new one is being computed.
+        None => jcode_base::provider::models::set_active_anthropic_transport_catalog_scope(None),
+    }
 }

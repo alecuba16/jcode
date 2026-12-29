@@ -1423,7 +1423,6 @@ async fn history_persisted_path_prefers_session_effort_then_falls_back_to_extra_
     let (stream_a, mut stream_b) = crate::transport::stream_pair().expect("stream pair");
     let (_reader_a, writer_a) = stream_a.into_split();
     let writer = Arc::new(Mutex::new(writer_a));
-
     super::send_history_from_persisted_session(
         12,
         session_id,
@@ -1482,7 +1481,6 @@ async fn history_persisted_path_prefers_session_effort_then_falls_back_to_extra_
     let (stream_a, mut stream_b) = crate::transport::stream_pair().expect("stream pair");
     let (_reader_a, writer_a) = stream_a.into_split();
     let writer = Arc::new(Mutex::new(writer_a));
-
     super::send_history_from_persisted_session(
         13,
         session_id,
