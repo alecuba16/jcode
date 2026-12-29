@@ -1,7 +1,7 @@
 {
-  "total": 3807,
+  "total": 3809,
   "totals_by_pattern": {
-    "dot_ok": 1616,
+    "dot_ok": 1618,
     "let_underscore": 1263,
     "unwrap_or_default": 928
   },
@@ -112,7 +112,7 @@
       "unwrap_or_default": 5
     },
     "crates/jcode-app-core/src/folding.rs": {
-      "dot_ok": 10,
+      "dot_ok": 12,
       "let_underscore": 1,
       "unwrap_or_default": 1
     },
