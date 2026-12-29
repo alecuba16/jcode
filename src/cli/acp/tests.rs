@@ -162,8 +162,7 @@ async fn forked_session_accepts_a_prompt_on_the_requesting_connection() {
 
     let socket = crate::server::socket_path();
     std::fs::create_dir_all(socket.parent().expect("socket parent")).expect("runtime dir");
-    // A previous run in this test home can leave the socket file behind;
-    // binding over it fails with AddrInUse, so drop it first.
+    // A socket file left by an earlier run fails the bind with AddrInUse.
     let _ = std::fs::remove_file(&socket);
     let listener = tokio::net::UnixListener::bind(&socket).expect("bind fake daemon");
     let prompt_rx = spawn_fake_acp_daemon(listener);
@@ -225,8 +224,7 @@ fn acp_tool_kind_maps_core_tools() {
     assert_eq!(tool_kind("agentgrep"), "search");
     assert_eq!(tool_kind("webfetch"), "fetch");
     assert_eq!(tool_kind("swarm"), "other");
-    // Tools ACP clients gained with the full profile should not all render
-    // as generic "other" cards.
+    // Tools ACP clients gained with the full profile should not all render as generic "other" cards.
     assert_eq!(tool_kind("bg"), "execute");
     assert_eq!(tool_kind("codemode"), "execute");
     assert_eq!(tool_kind("skill_manage"), "read");
@@ -962,9 +960,8 @@ mod reconnect {
         assert!(!session.prompt_running.load(Ordering::SeqCst));
     }
 
-    /// Once the daemon has read a prompt, whether it ran is unknown, so the
-    /// bridge must not resend it, with or without an Ack. The session must
-    /// still work for the next prompt.
+    /// Once the daemon has read a prompt, whether it ran is unknown, so the bridge must
+    /// not resend it, with or without an Ack. The session must still work for the next prompt.
     #[tokio::test]
     async fn prompt_taken_before_restart_is_not_resent_but_session_recovers() {
         for acked in [false, true] {
@@ -1132,9 +1129,9 @@ mod reconnect {
         assert_eq!(response["result"]["stopReason"], "end_turn");
     }
 
-    /// The daemon keeps `supports_server_failover` per connection, so a
-    /// session reattached after a daemon restart must advertise it again or a
-    /// rate-limited account stops falling back to the pool (#2009).
+    /// The daemon keeps `supports_server_failover` per connection, so a session
+    /// reattached after a daemon restart must advertise it again or a rate-limited account
+    /// stops falling back to the pool (#2009).
     #[tokio::test]
     async fn reattached_session_keeps_server_account_failover() {
         let mut harness = Harness::new();
