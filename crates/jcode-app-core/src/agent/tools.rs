@@ -64,11 +64,24 @@ pub(super) fn cap_tool_output_for_history(
     tool_name: &str,
     mut output: ToolOutput,
 ) -> ToolOutput {
+    cap_tool_output_for_history_internal(session_id, tool_name, &mut output, false);
+    output
+}
+
+/// The history cap stays on for failed receipts, but folding is skipped on
+/// that path: error content is what the model needs verbatim to recover.
+fn cap_tool_output_for_history_internal(
+    session_id: &str,
+    tool_name: &str,
+    output: &mut ToolOutput,
+    is_error: bool,
+) {
     if is_fold_expanded(&output.metadata)
         || output.output.chars().count() <= MAX_TOOL_OUTPUT_CHARS_FOR_HISTORY
     {
-        output.output = fold_tool_output_for_history(session_id, tool_name, &output.output, false);
-        return output;
+        output.output =
+            fold_tool_output_for_history(session_id, tool_name, &output.output, is_error);
+        return;
     }
 
     let original_chars = output.output.chars().count();
@@ -78,9 +91,11 @@ pub(super) fn cap_tool_output_for_history(
         "{}\n\n[Tool output truncated by jcode: tool `{}` produced {} chars; kept first {} chars to protect the remote protocol, session history, and prompt cache. Redirect large logs to a file and read targeted sections.]",
         kept, tool_name, original_chars, kept_chars,
     );
-    output
 }
 
+/// History cap for SDK tool content that may fold. Test-only since the relay
+/// path moved to the unfolded variant: no live caller folds SDK content.
+#[cfg(test)]
 pub(super) fn cap_sdk_tool_content_for_history(
     session_id: &str,
     tool_name: &str,
@@ -90,6 +105,26 @@ pub(super) fn cap_sdk_tool_content_for_history(
     if content.chars().count() <= MAX_TOOL_OUTPUT_CHARS_FOR_HISTORY {
         return fold_tool_output_for_history(session_id, tool_name, &content, is_error);
     }
+    truncate_sdk_tool_content_for_history(tool_name, content)
+}
+
+/// Same byte cap as [`cap_sdk_tool_content_for_history`] but never folds.
+/// Relayed rounds come from a remote agent loop (hosted models, SDK relay)
+/// whose tools ran elsewhere: a locally stored fold ref is a dead citation
+/// there, because `fold_expand` executes where the tool ran, next to a
+/// ledger that never saw this content.
+pub(super) fn cap_sdk_tool_content_for_history_unfolded(
+    tool_name: &str,
+    content: String,
+    is_error: bool,
+) -> String {
+    if is_error || content.chars().count() <= MAX_TOOL_OUTPUT_CHARS_FOR_HISTORY {
+        return content;
+    }
+    truncate_sdk_tool_content_for_history(tool_name, content)
+}
+
+fn truncate_sdk_tool_content_for_history(tool_name: &str, content: String) -> String {
     let original_chars = content.chars().count();
     let kept = crate::util::truncate_str(&content, MAX_TOOL_OUTPUT_CHARS_FOR_HISTORY);
     let kept_chars = kept.chars().count();
@@ -184,7 +219,9 @@ pub fn tool_error_result(
         .and_then(|e| e.take_partial())
     {
         partial.output = format!("{message}\n\n{}", partial.output);
-        cap_tool_output_for_history(session_id, "partial result", partial)
+        // is_error=true: the receipt keeps the history cap but never folds.
+        cap_tool_output_for_history_internal(session_id, "partial result", &mut partial, true);
+        partial
     } else {
         ToolOutput::new(message)
     };
@@ -394,6 +431,43 @@ mod tests {
             fold_tool_output_for_history("history-tests", "bash", &text, true),
             text
         );
+    }
+
+    #[test]
+    fn failed_partial_receipt_keeps_history_cap_but_never_folds() {
+        // The UnknownToolOutcome receipt is an error result; folding it would
+        // shorten content the model must see verbatim, so the path that caps
+        // it must also refuse to fold it.
+        let _env = folding_env_lock();
+        let prev_home = crate::env::var_os("JCODE_HOME");
+        let prev_folding = crate::env::var_os("JCODE_OUTPUT_FOLDING");
+        let tmp = tempfile::tempdir().unwrap();
+        crate::env::set_var("JCODE_HOME", tmp.path());
+        crate::env::set_var("JCODE_OUTPUT_FOLDING", "1");
+        crate::config::invalidate_config_cache();
+        assert!(crate::folding::enabled());
+        let redundant = "WARN connection refused on port 5432, retrying\n".repeat(100);
+        let mut output = ToolOutput::new(redundant.clone());
+        // is_error=true is exactly what tool_error_result passes now.
+        cap_tool_output_for_history_internal("history-tests", "partial result", &mut output, true);
+        assert_eq!(
+            output.output, redundant,
+            "failed receipt must stay verbatim"
+        );
+        // The same content on the success path still folds: the skip is
+        // scoped to the error path only.
+        let folded =
+            fold_tool_output_for_history("history-tests", "partial result", &redundant, false);
+        assert!(folded.contains("[folded "));
+        match prev_home {
+            Some(prev) => crate::env::set_var("JCODE_HOME", prev),
+            None => crate::env::remove_var("JCODE_HOME"),
+        }
+        match prev_folding {
+            Some(prev) => crate::env::set_var("JCODE_OUTPUT_FOLDING", prev),
+            None => crate::env::remove_var("JCODE_OUTPUT_FOLDING"),
+        }
+        crate::config::invalidate_config_cache();
     }
 
     #[test]
