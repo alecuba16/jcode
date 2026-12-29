@@ -178,6 +178,9 @@ mod tests {
     #[allow(clippy::zombie_processes)]
     #[test]
     fn reap_and_passwd() {
+        // `waitpid_nohang` below reaps the child; std's own `wait` is unused
+        // on purpose so the libc path is exercised directly.
+        #[allow(clippy::zombie_processes)]
         let child = std::process::Command::new("sh")
             .args(["-c", "exit 7"])
             .spawn()

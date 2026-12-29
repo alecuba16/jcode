@@ -1,5 +1,9 @@
 {
+<<<<<<< HEAD
   "total": 167,
+=======
+  "total": 158,
+>>>>>>> fix/info-display
   "tracked_files": {
     "crates/jcode-app-core/examples/tool_projection_probe.rs": 1,
     "crates/jcode-app-core/src/agent/provider.rs": 1,

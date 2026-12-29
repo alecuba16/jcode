@@ -132,11 +132,13 @@ fn named_openai_compatible_provider_uses_per_model_image_input_support() {
         default_model: Some("vision-model".to_string()),
         models: vec![
             jcode_base::config::NamedProviderModelConfig {
+                name: None,
                 id: "vision-model".to_string(),
                 input: vec!["text".to_string(), "image".to_string()],
                 ..Default::default()
             },
             jcode_base::config::NamedProviderModelConfig {
+                name: None,
                 id: "text-model".to_string(),
                 input: vec!["text".to_string()],
                 ..Default::default()
@@ -167,6 +169,7 @@ fn named_openai_compatible_model_with_omitted_input_preserves_image_support() {
         auth: jcode_base::config::NamedProviderAuth::None,
         default_model: Some("text-model".to_string()),
         models: vec![jcode_base::config::NamedProviderModelConfig {
+            name: None,
             id: "text-model".to_string(),
             context_window: Some(200_000),
             ..Default::default()
@@ -190,6 +193,7 @@ fn named_openai_compatible_model_with_empty_input_preserves_image_support() {
         auth: jcode_base::config::NamedProviderAuth::None,
         default_model: Some("text-model".to_string()),
         models: vec![jcode_base::config::NamedProviderModelConfig {
+            name: None,
             id: "text-model".to_string(),
             reasoning: None,
             reasoning_effort: None,
@@ -262,11 +266,13 @@ fn deepseek_image_input_explicit_model_inputs_take_precedence() {
             default_model: Some("deepseek-flash".to_string()),
             models: vec![
                 jcode_base::config::NamedProviderModelConfig {
+                    name: None,
                     id: "deepseek-flash".to_string(),
                     input: vec!["text".to_string()],
                     ..Default::default()
                 },
                 jcode_base::config::NamedProviderModelConfig {
+                    name: None,
                     id: "deepseek-v4-pro".to_string(),
                     input: vec!["text".to_string(), "image".to_string()],
                     ..Default::default()
@@ -2417,6 +2423,7 @@ fn named_openai_compatible_model_context_window_overrides_default() {
         api_key: Some("test".to_string()),
         default_model: Some("custom-long-context".to_string()),
         models: vec![jcode_base::config::NamedProviderModelConfig {
+            name: None,
             id: "custom-long-context".to_string(),
             context_window: Some(512_000),
             reasoning: None,
@@ -2447,6 +2454,7 @@ fn named_profile_context_window_survives_provider_qualified_model() {
         auth: jcode_base::config::NamedProviderAuth::None,
         default_model: Some("qwen3.6-35b-a2000-128k".to_string()),
         models: vec![jcode_base::config::NamedProviderModelConfig {
+            name: None,
             id: "qwen3.6-35b-a2000-128k".to_string(),
             context_window: Some(131_072),
             reasoning: None,
@@ -3643,17 +3651,20 @@ fn named_profile_model_reasoning_overrides_capability_and_default_effort() {
         disable_reasoning_heuristics: true,
         models: vec![
             jcode_base::config::NamedProviderModelConfig {
+                name: None,
                 id: "reasoning-custom".to_string(),
                 reasoning: Some(true),
                 reasoning_effort: Some("high".to_string()),
                 ..Default::default()
             },
             jcode_base::config::NamedProviderModelConfig {
+                name: None,
                 id: "gpt-5-disabled".to_string(),
                 reasoning: Some(false),
                 ..Default::default()
             },
             jcode_base::config::NamedProviderModelConfig {
+                name: None,
                 id: "reasoning-mini".to_string(),
                 reasoning: Some(true),
                 reasoning_effort: Some("low".to_string()),

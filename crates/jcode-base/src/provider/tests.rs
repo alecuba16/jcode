@@ -1133,6 +1133,7 @@ include!("tests/issue_534_profile_preservation.rs");
 include!("tests/fallback_failover.rs");
 include!("tests/account_failover.rs");
 include!("tests/catalog_subscription.rs");
+include!("tests/model_names.rs");
 
 mod route_identity;
 // MultiProvider delegation for the display-only effective effort. The stub

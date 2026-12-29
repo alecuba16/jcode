@@ -65,6 +65,9 @@ impl Config {
 - Copy badge Alt label: {}
 - Show agentgrep output: {}
 - Tool call details: {}
+- Show tok/s: {}
+- Single Overview: {}
+- Overview pinned: {}
 - Theme: {}
 - Custom colors: {}
 
@@ -108,6 +111,7 @@ impl Config {
 - Judge: {}
 - Memory recall: Jev ({})
 - Memory extraction sidecar: {}
+- Memory extraction effort: {}
 - Ambient: {}
 
 **Gateway:**
@@ -215,6 +219,9 @@ impl Config {
             },
             self.display.show_agentgrep_output,
             self.display.tool_call_details,
+            self.display.show_tps,
+            self.display.single_overview,
+            self.display.overview_pinned,
             if self.display.theme.trim().is_empty() {
                 "auto"
             } else {
@@ -313,6 +320,10 @@ impl Config {
             } else {
                 "disabled"
             },
+            self.agents
+                .memory_effort
+                .as_deref()
+                .unwrap_or("(model default)"),
             self.ambient
                 .model
                 .as_deref()

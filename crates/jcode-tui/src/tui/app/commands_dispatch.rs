@@ -38,6 +38,7 @@ pub(super) fn ssh_presentation_command(input: &str) -> bool {
             | "/show-agentgrep-output"
             | "/tool-call-details"
             | "/fold"
+            | "/overview"
             | "/colors"
             | "/color"
             | "/cls"
@@ -81,6 +82,9 @@ pub(super) fn handle_ssh_presentation_command(app: &mut App, input: &str) -> boo
     }
     if matches!(input, "/id" | "/version" | "/changelog") {
         return super::state_ui::handle_info_command(app, input);
+    }
+    if super::commands_overview::handle_overview_command(app, input) {
+        return true;
     }
     if matches!(
         input.split_whitespace().next(),
@@ -591,6 +595,8 @@ mod tests {
             "/compact-notifications off",
             "/show-agentgrep-output on",
             "/tool-call-details on",
+            "/overview",
+            "/overview off",
             "/colors",
             "/color harmony",
             "/todos",
