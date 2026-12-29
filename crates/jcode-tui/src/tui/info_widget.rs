@@ -69,7 +69,7 @@ use memory_utils::{memory_active_summary, memory_last_trace_summary, memory_stat
 use model::overview_models_height;
 use model::{render_model_widget, runtime_has_data};
 use swarm_background::{render_background_widget, render_swarm_widget};
-use text::clip;
+use text::{clip, truncate_cells};
 pub(crate) use tips::occasional_status_tip;
 use tips::render_tips_widget;
 pub(crate) use usage_render::render_inline_limit_bar;
@@ -844,6 +844,8 @@ pub struct InfoWidgetData {
     pub swarm_info: Option<SwarmInfo>,
     /// Background tasks status
     pub background_info: Option<BackgroundInfo>,
+    /// Connected MCP servers with their tool counts.
+    pub mcp_servers: Vec<(String, usize)>,
     /// Subscription usage info
     pub usage_info: Option<UsageInfo>,
     /// Show consumed rather than remaining percentages in usage limits.
@@ -942,6 +944,7 @@ impl InfoWidgetData {
             && self.memory_info.is_none()
             && self.swarm_info.is_none()
             && self.background_info.is_none()
+            && self.mcp_servers.is_empty()
             && self.diagrams.is_empty()
             && self.cloud_info.is_none()
             && self.workspace_rows.is_empty()
@@ -1005,6 +1008,9 @@ impl InfoWidgetData {
                 // `runtime_rows`), so it must not count as a second section:
                 // `queue_mode = Some(false)` renders nothing and contributes
                 // nothing either.
+                if !self.mcp_servers.is_empty() {
+                    sections += 1;
+                }
                 if self.has_usage() {
                     sections += 1;
                 }
@@ -1034,8 +1040,12 @@ impl InfoWidgetData {
                 {
                     sections += 1;
                 }
-                // Only useful as a "join" mode when there are multiple sections.
-                sections >= 2
+                // Only useful as a "join" mode when there are multiple sections,
+                // except the MCP list is a full detail section on its own: a
+                // session with only MCP servers connected still shows the
+                // overview, instead of hiding the only populated section
+                // behind the two-section join rule.
+                sections >= 2 || (!self.mcp_servers.is_empty() && sections >= 1)
             }
             WidgetKind::MemoryActivity => self
                 .memory_info
@@ -2292,6 +2302,10 @@ fn render_sections(data: &InfoWidgetData, inner: Rect, now: i64) -> Vec<Line<'st
     // rows also carry the session's avg tok/s, and the separate spend row
     // above is suppressed, so the tokens facts appear exactly once.
     lines.extend(render_service_tier_row(data, inner.width));
+
+    if !data.mcp_servers.is_empty() {
+        lines.extend(render_mcp_servers_line(&data.mcp_servers, inner.width));
+    }
     lines.extend(super::info_widget_overview::render_overview_usage(
         data,
         inner.width,
@@ -2789,6 +2803,66 @@ fn render_swarm_agent_names(data: &InfoWidgetData, width: u16) -> Vec<Line<'stat
     lines
 }
 
+pub(crate) fn render_mcp_servers_line(
+    servers: &[(String, usize)],
+    width: u16,
+) -> Vec<Line<'static>> {
+    let w = width as usize;
+    let full_parts: Vec<String> = servers
+        .iter()
+        .map(|(name, count)| {
+            if *count > 0 {
+                format!("{} ({} tools)", name, count)
+            } else {
+                format!("{} (...)", name)
+            }
+        })
+        .collect();
+    let full = format!("mcp: {}", full_parts.join(", "));
+    if UnicodeWidthStr::width(full.as_str()) <= w {
+        return vec![Line::from(Span::styled(
+            full,
+            Style::default().fg(rgb(100, 180, 220)),
+        ))];
+    }
+    // Try compact single line
+    let short_parts: Vec<String> = servers
+        .iter()
+        .map(|(name, count)| {
+            if *count > 0 {
+                format!("{}({})", name, count)
+            } else {
+                format!("{}(…)", name)
+            }
+        })
+        .collect();
+    let short = format!("mcp: {}", short_parts.join(" "));
+    if UnicodeWidthStr::width(short.as_str()) <= w {
+        return vec![Line::from(Span::styled(
+            short,
+            Style::default().fg(rgb(100, 180, 220)),
+        ))];
+    }
+    // Multi-line: header + one server per line
+    let mut lines = vec![Line::from(Span::styled(
+        truncate_cells(&format!("mcp: {} servers", servers.len()), w),
+        Style::default().fg(rgb(100, 180, 220)),
+    ))];
+    for (name, count) in servers {
+        let entry = if *count > 0 {
+            format!("  {} ({} tools)", name, count)
+        } else {
+            format!("  {} (...)", name)
+        };
+        let entry = truncate_cells(&entry, w);
+        lines.push(Line::from(Span::styled(
+            entry,
+            Style::default().fg(rgb(100, 180, 220)),
+        )));
+    }
+    lines
+}
+
 /// Todo list at the panel's end: content text with status markers, capped.
 /// Mirrors the todos view's status vocabulary for the glyph per item.
 pub(crate) fn render_todo_list(data: &InfoWidgetData, width: u16) -> Vec<Line<'static>> {
@@ -2883,6 +2957,7 @@ fn render_todos_summary_row(data: &InfoWidgetData, width: u16) -> Vec<Line<'stat
     )]
 }
 
+// ---------------------------------------------------------------------------
 // Tips widget - rotating helpful tips and keyboard shortcuts
 // ---------------------------------------------------------------------------
 

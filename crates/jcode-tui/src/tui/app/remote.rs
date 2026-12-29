@@ -24,6 +24,7 @@ use crossterm::event::{
 };
 use ratatui::{DefaultTerminal, Terminal, backend::Backend};
 use std::time::{Duration, Instant};
+// mcp_remote_toggle: client side of the daemon-routed /mcp toggle
 
 mod held_network;
 #[cfg(test)]
@@ -34,6 +35,7 @@ pub(super) mod disconnected_input;
 mod input_dispatch;
 mod key_handling;
 mod latency;
+mod mcp_remote_toggle;
 mod mobile_session_close;
 mod queue_recovery;
 mod reconnect;
@@ -54,8 +56,7 @@ use queue_recovery::{
     recover_local_interleave_to_queue, recover_rejected_queued_continuation,
     recover_stranded_soft_interrupts, recover_undelivered_queued_continuation,
 };
-// Re-export for sibling modules and tests that access reconnect state and helpers
-// through `super::remote::*` without reaching into private submodules directly.
+// Re-export reconnect state/helpers to siblings via `super::remote::*`.
 #[allow(unused_imports)]
 pub(super) use reconnect::{
     ConnectOutcome, PostConnectOutcome, ReloadReconnectHints, RemoteRunState, connect_with_retry,
@@ -960,6 +961,10 @@ pub(super) async fn handle_bus_event(
         Ok(BusEvent::UiActivity(activity)) => super::local::handle_ui_activity(app, activity),
         Ok(BusEvent::GitStatusCompleted(result)) => {
             super::commands::handle_git_status_completed(app, result);
+            true
+        }
+        Ok(BusEvent::McpToggleCompleted(toggle)) => {
+            super::local::handle_mcp_toggle_completed(app, toggle);
             true
         }
         Ok(BusEvent::ProductivityReportReady(event)) => {

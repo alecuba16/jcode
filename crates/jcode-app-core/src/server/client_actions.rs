@@ -106,26 +106,48 @@ pub(super) async fn handle_notify_session(
         }
     };
 
+    // Delivered or notified means a live consumer took it. PersistedOnly is
+    // disk-only: a reconnect backstop, not delivery, so it must not report
+    // success or the scheduled task silently rots.
     let queued_interrupt = if ran_immediately {
-        false
+        None
     } else {
-        super::soft_interrupt_queue::queue_soft_interrupt_delivered_for_session(
-            &session_id,
-            message.clone(),
-            false,
-            SoftInterruptSource::System,
-            ctx.soft_interrupt_queues,
-            ctx.sessions,
+        Some(
+            super::state::queue_soft_interrupt_with_images_for_session(
+                &session_id,
+                message.clone(),
+                Vec::new(),
+                false,
+                SoftInterruptSource::System,
+                ctx.soft_interrupt_queues,
+                ctx.sessions,
+            )
+            .await,
         )
-        .await
+    };
+    let delivered = match queued_interrupt {
+        None => true,
+        Some(super::state::QueueOutcome::Delivered) => true,
+        Some(super::state::QueueOutcome::PersistedOnly) => notified,
+        Some(super::state::QueueOutcome::NotFound) => notified,
     };
 
-    if ran_immediately || notified || queued_interrupt {
+    if ran_immediately || notified || delivered {
         let _ = ctx.client_event_tx.send(ServerEvent::Done { id });
     } else {
+        // Both outcomes stay an Error: the runner headless-resumes either way.
+        let error_message = match queued_interrupt {
+            Some(super::state::QueueOutcome::NotFound) => {
+                format!("Session '{}' is not currently live", session_id)
+            }
+            _ => format!(
+                "Session '{}' is not currently live and the message was saved for when it reconnects or resumes",
+                session_id
+            ),
+        };
         let _ = ctx.client_event_tx.send(ServerEvent::Error {
             id,
-            message: format!("Session '{}' is not currently live", session_id),
+            message: error_message,
             retry_after_secs: None,
         });
     }

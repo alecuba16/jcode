@@ -51,6 +51,8 @@ pub(crate) struct SectionVisibility {
     pub todos: bool,
     /// The Background summary row fits fully in the rect.
     pub background: bool,
+    /// The MCP servers section fits fully in the rect.
+    pub mcp_servers: bool,
     /// The Usage section fits fully in the rect.
     pub usage: bool,
     /// The Compaction row fits fully in the rect.
@@ -71,6 +73,7 @@ enum Flag {
     Models,
     Todos,
     Background,
+    McpServers,
     Usage,
     Compaction,
     Changes,
@@ -89,7 +92,7 @@ pub(crate) struct SectionHeights {
     /// (height, section flag) pairs in the same order `render_sections`
     /// emits them. `front` walks the same truncating render, so a flag is
     /// set only when the section and everything before it fits the rect.
-    entries: [(u16, Option<Flag>); 15],
+    entries: [(u16, Option<Flag>); 16],
 }
 
 /// Compute all section heights for one placement pass. The expensive parts
@@ -113,6 +116,10 @@ pub(crate) fn section_heights(data: &InfoWidgetData, inner_width: u16) -> Sectio
                 Some(Flag::Background),
             ),
             (compact_service_tier_height(data), None),
+            (
+                compact_mcp_height(data, inner_width),
+                Some(Flag::McpServers),
+            ),
             (compact_usage_height(data), Some(Flag::Usage)),
             (compact_compaction_height(data), Some(Flag::Compaction)),
             (compact_memory_list_height(data), None),
@@ -137,7 +144,7 @@ impl SectionHeights {
     }
 
     pub(crate) fn visibility(&self, inner_height: u16) -> SectionVisibility {
-        let mut shown = [false; 7];
+        let mut shown = [false; 8];
         let mut front = 0u16;
         for &(height, flag) in &self.entries {
             if let Some(flag) = flag {
@@ -152,6 +159,7 @@ impl SectionHeights {
             models,
             todos,
             background,
+            mcp_servers,
             usage,
             compaction,
             changes,
@@ -161,6 +169,7 @@ impl SectionHeights {
             model_info: models,
             todos,
             background,
+            mcp_servers,
             usage,
             compaction,
             changes,
@@ -403,6 +412,17 @@ pub(super) fn compact_service_tier_height(data: &InfoWidgetData) -> u16 {
     )
 }
 
+/// Overview rows used by the MCP servers section, mirroring
+/// `render_mcp_servers_line`: one row when a joined line fits the width,
+/// otherwise a header row plus one row per server.
+fn compact_mcp_height(data: &InfoWidgetData, inner_width: u16) -> u16 {
+    if data.mcp_servers.is_empty() {
+        return 0;
+    }
+    u16::try_from(super::info_widget::render_mcp_servers_line(&data.mcp_servers, inner_width).len())
+        .unwrap_or(u16::MAX)
+}
+
 /// Overview rows used by the memory counts row, mirroring
 /// [`render_memory_list`]: one row whenever any scope is in active use.
 pub(super) fn compact_memory_list_height(data: &InfoWidgetData) -> u16 {
@@ -465,6 +485,23 @@ mod tests {
     use crate::tui::info_widget::MemoryScope;
     use crate::tui::info_widget::{BackgroundInfo, InfoWidgetData, MemoryInfo, MemoryRow};
     use std::collections::HashMap;
+
+    #[test]
+    fn mcp_section_height_mirrors_the_one_line_renderer() {
+        let data = InfoWidgetData {
+            model: Some("gpt-test".to_string()),
+            mcp_servers: vec![("filesystem".to_string(), 5), ("github".to_string(), 2)],
+            ..Default::default()
+        };
+        // Wide widget: the joined line fits, so the MCP section is one row
+        // on top of the model row.
+        let wide = compute_page_layout(&data, 60, 10);
+        assert_eq!(wide.max_page_height, 2, "model(1) + mcp(1) = 2");
+        // Narrow widget: neither the full nor the compact joined line fits,
+        // so the renderer falls back to a header plus one row per server.
+        let narrow = compute_page_layout(&data, 20, 10);
+        assert_eq!(narrow.max_page_height, 4, "model(1) + mcp header + 2 servers = 4");
+    }
 
     #[test]
     fn compute_page_layout_falls_back_to_compact_page() {
