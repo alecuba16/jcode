@@ -1612,11 +1612,9 @@ impl AcpRuntime {
                     let _ = Box::pin(self.drain_queued_poke_commands(session)).await;
                     return Ok(());
                 }
-                ServerEvent::KvCacheRequest { .. } | ServerEvent::RetryRollback { .. } => {
-                    if outcome.acked {
-                        turn_usage.begin_call();
-                    }
-                }
+                event @ (ServerEvent::KvCacheRequest { .. }
+                | ServerEvent::RetryRollback { .. }
+                | ServerEvent::MessageEnd { .. }) => turn_usage.on_boundary(&event, outcome.acked),
                 event @ ServerEvent::TokenUsage {
                     effective_budget, ..
                 } => {
