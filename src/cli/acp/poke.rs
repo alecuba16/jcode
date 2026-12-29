@@ -59,6 +59,24 @@ pub(super) async fn exchange_poke_control(
     }
 }
 
+/// True for a queued poke control that can start a follow-up turn once the
+/// daemon is idle: bare `/poke`, `/poke continue`, and `/poke resume`. Such a
+/// control must stay for the end-of-turn drain, the only route that can
+/// stream a turn the daemon started for it.
+pub(super) fn poke_arg_starts_turn(arg: Option<&str>) -> bool {
+    matches!(arg, None | Some("continue") | Some("resume"))
+}
+
+/// True for a queued poke control that disables the loop, mirroring the
+/// daemon's `control`: `off` and `stop` turn poke off outright and `pause`
+/// suspends it. Forwarding such a control supersedes the older turn-starting
+/// entries queued before it: replaying them would undo the stop the user
+/// just made (greptile PRRT_kwDOQz8JRs7KJKUa). `status` is read-only and
+/// supersedes nothing.
+pub(super) fn poke_arg_disables_loop(arg: Option<&str>) -> bool {
+    matches!(arg, Some("off") | Some("stop") | Some("pause"))
+}
+
 impl AcpRuntime {
     /// Reject every poke control still awaiting its daemon reply. Called
     /// when the connection to the ACP client is gone (session closed or
