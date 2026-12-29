@@ -1,17 +1,9 @@
 {
-<<<<<<< HEAD
-  "total": 3901,
+  "total": 3923,
   "totals_by_pattern": {
-    "dot_ok": 1665,
-    "let_underscore": 1286,
-    "unwrap_or_default": 950
-=======
-  "total": 3814,
-  "totals_by_pattern": {
-    "dot_ok": 1613,
-    "let_underscore": 1265,
-    "unwrap_or_default": 936
->>>>>>> fix/info-display
+    "dot_ok": 1673,
+    "let_underscore": 1289,
+    "unwrap_or_default": 961
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -1105,9 +1097,9 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-base/src/memory.rs": {
-      "dot_ok": 1,
+      "dot_ok": 2,
       "let_underscore": 3,
-      "unwrap_or_default": 2
+      "unwrap_or_default": 3
     },
     "crates/jcode-base/src/memory/activity.rs": {
       "dot_ok": 1,
@@ -1133,6 +1125,11 @@
       "dot_ok": 2,
       "let_underscore": 3,
       "unwrap_or_default": 0
+    },
+    "crates/jcode-base/src/memory_optimize.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 1
     },
     "crates/jcode-base/src/memory_rerank.rs": {
       "dot_ok": 2,
@@ -1222,11 +1219,7 @@
     "crates/jcode-base/src/provider/mod.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
-<<<<<<< HEAD
       "unwrap_or_default": 17
-=======
-      "unwrap_or_default": 15
->>>>>>> fix/info-display
     },
     "crates/jcode-base/src/provider/model_catalog_service.rs": {
       "dot_ok": 7,
@@ -1543,14 +1536,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 1
     },
-<<<<<<< HEAD
     "crates/jcode-core/src/console.rs": {
       "dot_ok": 0,
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
-=======
->>>>>>> fix/info-display
     "crates/jcode-core/src/provider_block.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -1691,15 +1681,9 @@
       "let_underscore": 0,
       "unwrap_or_default": 2
     },
-<<<<<<< HEAD
     "crates/jcode-provider-anthropic-runtime/src/catalog.rs": {
       "dot_ok": 2,
       "let_underscore": 0,
-=======
-    "crates/jcode-provider-anthropic-runtime/src/lib.rs": {
-      "dot_ok": 8,
-      "let_underscore": 3,
->>>>>>> fix/info-display
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-anthropic-runtime/src/direct_headers.rs": {

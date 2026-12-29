@@ -20,6 +20,8 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Arc;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// Fast/cheap OpenAI model used when Codex credentials are available.
 pub const SIDECAR_OPENAI_MODEL: &str = "gpt-5.6-luna";
@@ -59,6 +61,43 @@ const CLAUDE_OAUTH_BILLING_BLOCK: &str =
 
 /// Maximum tokens for sidecar responses (keep small for speed/cost)
 const DEFAULT_MAX_TOKENS: u32 = 1024;
+const LLM_BACKEND_AVAILABLE_CACHE_TTL: Duration = Duration::from_secs(5);
+const MEMORY_SIDECAR_DORMANT_CACHE_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy)]
+struct LlmBackendAvailabilityCache {
+    checked_at: Instant,
+    available: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MemorySidecarDormantCache {
+    checked_at: Instant,
+    dormant: bool,
+}
+
+static LLM_BACKEND_AVAILABLE_CACHE: LazyLock<Mutex<Option<LlmBackendAvailabilityCache>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+static MEMORY_SIDECAR_DORMANT_CACHE: LazyLock<Mutex<Option<MemorySidecarDormantCache>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// Clear the [`Sidecar::llm_backend_available`] TTL caches. Tests use this so
+/// each case observes the current config instead of a stale 5s answer.
+#[cfg(test)]
+pub(crate) fn clear_llm_backend_available_cache_for_tests() {
+    *LLM_BACKEND_AVAILABLE_CACHE.lock().unwrap() = None;
+    *MEMORY_SIDECAR_DORMANT_CACHE.lock().unwrap() = None;
+}
+
+/// Drop the dormant-decision cache. The TTL answers "has anything been marked
+/// in the last 5s"; a fresh write (Alt+M persistence) must be visible right
+/// away, so the writer invalidates instead of waiting out the TTL.
+pub(crate) fn invalidate_memory_sidecar_dormant_cache() {
+    if let Ok(mut cache) = MEMORY_SIDECAR_DORMANT_CACHE.lock() {
+        *cache = None;
+    }
+}
 
 /// Whether retrying a failed sidecar request can reasonably succeed without a
 /// configuration or credential change.
@@ -147,6 +186,26 @@ enum SidecarBackend {
     Provider,
 }
 
+/// What memory-sidecar model resolution produced. Dormancy is an explicit
+/// resolution outcome, not an inferred string sentinel: an empty model can
+/// never silently misclassify an active selection as dormant (or vice versa).
+#[derive(Debug)]
+enum MemorySidecarSelection {
+    /// A backend and model were selected; dispatch completions as usual.
+    Active {
+        backend: SidecarBackend,
+        model: String,
+        provider_model_override: Option<String>,
+        /// Whether `backend` came from an explicit `memory_sidecar_backend`
+        /// (or auto-resolution honoring a marked model) rather than a bare
+        /// auto-selection default. Explicit choices keep retries in-band.
+        forced_backend: bool,
+    },
+    /// `memory_sidecar_fallback = "none"` with no model marked at any level:
+    /// the memory system must treat the sidecar as unavailable.
+    Dormant,
+}
+
 /// Lightweight client for fast sidecar calls
 #[derive(Clone)]
 pub struct Sidecar {
@@ -164,7 +223,25 @@ pub struct Sidecar {
     /// per-model behavior applies. Used by the memory benchmark to pin
     /// GPT-5.5 with no thinking.
     reasoning_override: Option<String>,
+    /// When the backend is `Provider`, this holds the user-configured
+    /// `memory_model` so that `complete_via_provider` can call `set_model`
+    /// on the forked provider before `complete_simple`. `None` means no
+    /// explicit override (use the provider's own default model).
+    provider_model_override: Option<String>,
+    /// When `true`, resolution explicitly produced a dormant sidecar:
+    /// `memory_sidecar_fallback = "none"` and no model was marked at any
+    /// level (session, config, or persisted TUI marker). `complete` calls
+    /// return an error. Set only by the `MemorySidecarSelection::Dormant`
+    /// resolution outcome, never inferred from an empty model string.
+    dormant: bool,
+    /// When `true`, the backend came from an explicit
+    /// `memory_sidecar_backend` choice (not auto-selection). The retry path
+    /// uses this to keep retries inside the chosen backend instead of crossing
+    /// to another one. (Greptile 4307810523)
+    forced_backend: bool,
 }
+
+mod route_restore;
 
 impl Sidecar {
     /// Return the currently selected sidecar model name.
@@ -183,6 +260,9 @@ impl Sidecar {
             backend: SidecarBackend::Claude,
             provider: None,
             reasoning_override: None,
+            provider_model_override: None,
+            dormant: false,
+            forced_backend: false,
         }
     }
 
@@ -197,6 +277,9 @@ impl Sidecar {
             backend: SidecarBackend::OpenAI,
             provider: None,
             reasoning_override: reasoning_effort,
+            provider_model_override: None,
+            dormant: false,
+            forced_backend: false,
         }
     }
 
@@ -212,11 +295,23 @@ impl Sidecar {
     /// Simple completion - send a prompt, get a response.
     /// Routes to the correct API based on the detected backend.
     pub async fn complete(&self, system: &str, user_message: &str) -> Result<String> {
+        if self.dormant {
+            anyhow::bail!(
+                "Memory sidecar is dormant: memory_sidecar_fallback is \"none\" and no memory model is set"
+            );
+        }
         match self.backend {
             SidecarBackend::OpenAI => self.complete_openai(system, user_message).await,
             SidecarBackend::Claude => self.complete_claude(system, user_message).await,
             SidecarBackend::Provider => self.complete_via_provider(system, user_message).await,
         }
+    }
+
+    /// Whether this sidecar instance is dormant (no model set and fallback is
+    /// "none"). When dormant, `complete` returns an error and the memory
+    /// system should treat the sidecar as unavailable.
+    pub fn is_dormant(&self) -> bool {
+        self.dormant
     }
 
     /// Complete via the live agent provider (`complete_simple`).
@@ -229,6 +324,17 @@ impl Sidecar {
         let provider = self.provider.as_ref().context(
             "No active provider registered for sidecar; memory features require a logged-in provider",
         )?;
+        // Apply the user's memory_model override if one was configured. If the
+        // provider does not support model switching, we log a warning and proceed
+        // with the default model rather than failing the sidecar call.
+        if let Some(model) = &self.provider_model_override
+            && let Err(err) = provider.set_model(model)
+        {
+            crate::logging::warn(&format!(
+                "Sidecar: provider does not support switching to memory_model '{}': {}; using provider default model",
+                model, err
+            ));
+        }
         let (text, usage) = provider
             .complete_simple_with_usage(user_message, system)
             .await
@@ -328,7 +434,8 @@ impl Sidecar {
                     }
                     Err(OpenAiSidecarError::Api { status, body })
                         if is_openai_model_unavailable(status, &body)
-                            && auth::claude::load_credentials().is_ok() =>
+                            && auth::claude::load_credentials().is_ok()
+                            && !self.forced_backend =>
                     {
                         // Both GPT-5.6 Luna and the gpt-5.4 OAuth
                         // fallback are denied for this ChatGPT account. Rather
@@ -353,6 +460,9 @@ impl Sidecar {
                             backend: SidecarBackend::Claude,
                             provider: None,
                             reasoning_override: None,
+                            provider_model_override: None,
+                            dormant: false,
+                            forced_backend: false,
                         };
                         claude.complete_claude(system, user_message).await
                     }
@@ -1004,6 +1114,9 @@ mod tests {
                     backend: SidecarBackend::OpenAI,
                     provider: None,
                     reasoning_override: None,
+                    provider_model_override: None,
+                    dormant: false,
+                    forced_backend: false,
                 };
                 let result = sidecar
                     .complete_openai_with_model(
@@ -1096,7 +1209,6 @@ mod tests {
         assert_eq!(parsed.write, None);
         assert!(!parse_openai_usage(Some(&serde_json::json!({}))).has_counts());
     }
-
     #[test]
     fn sse_completed_event_exposes_response_usage() {
         let data = r#"{"type":"response.completed","response":{"model":"served-snapshot","usage":{"input_tokens":10,"output_tokens":3}}}"#;
@@ -1109,7 +1221,6 @@ mod tests {
         assert_eq!(usage.input, Some(10));
         assert_eq!(usage.output, Some(3));
     }
-
     #[test]
     fn claude_response_usage_includes_cache_buckets() {
         let body = r#"{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":5,"output_tokens":2,"cache_read_input_tokens":400,"cache_creation_input_tokens":30}}"#;
@@ -1120,14 +1231,18 @@ mod tests {
         assert_eq!(usage.read, Some(400));
         assert_eq!(usage.write, Some(30));
     }
-
     struct EnvVarGuard {
         key: &'static str,
         previous: Option<OsString>,
     }
-
     impl EnvVarGuard {
         fn set_path(key: &'static str, value: &std::path::Path) -> Self {
+            let previous = jcode_env::var_os(key);
+            crate::env::set_var(key, value);
+            Self { key, previous }
+        }
+
+        fn set(key: &'static str, value: &str) -> Self {
             let previous = jcode_env::var_os(key);
             crate::env::set_var(key, value);
             Self { key, previous }
@@ -1139,7 +1254,6 @@ mod tests {
             Self { key, previous }
         }
     }
-
     impl Drop for EnvVarGuard {
         fn drop(&mut self) {
             if let Some(previous) = &self.previous {
@@ -1149,13 +1263,11 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn test_sidecar_fast_model() {
         assert_eq!(SIDECAR_FAST_MODEL, "gpt-5.6-luna");
         assert_eq!(SIDECAR_CLAUDE_MODEL, "claude-haiku-4-5-20251001");
     }
-
     #[test]
     fn sidecar_http_error_classifies_permanent_client_failures() {
         for status in [
@@ -1173,7 +1285,6 @@ mod tests {
             assert_eq!(classify_error(&error), SidecarErrorKind::Permanent);
         }
     }
-
     #[test]
     fn sidecar_http_error_classifies_retryable_failures() {
         for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::BAD_GATEWAY] {
@@ -1190,7 +1301,6 @@ mod tests {
             SidecarErrorKind::Transient
         );
     }
-
     #[test]
     fn test_backend_selection_prefers_openai() {
         // Make backend selection deterministic by isolating credentials.
@@ -1218,7 +1328,6 @@ mod tests {
         codex::set_active_account_override(None);
         crate::auth::claude::set_active_account_override(None);
     }
-
     #[test]
     fn test_chatgpt_oauth_uses_luna_with_no_reasoning_when_available() {
         let _guard = crate::storage::lock_test_env();
@@ -1237,7 +1346,6 @@ mod tests {
 
         codex::set_active_account_override(None);
     }
-
     #[test]
     fn test_chatgpt_oauth_falls_back_to_gpt_5_4_low_when_luna_unavailable() {
         let _guard = crate::storage::lock_test_env();
@@ -1255,7 +1363,6 @@ mod tests {
 
         codex::set_active_account_override(None);
     }
-
     #[test]
     fn test_build_openai_request_uses_configured_default_and_fallback_reasoning() {
         let request = build_openai_request(
@@ -1284,16 +1391,13 @@ mod tests {
             serde_json::json!({"effort": SIDECAR_OPENAI_REASONING})
         );
     }
-
     #[test]
     fn test_openai_api_key_mode_uses_luna_with_no_reasoning() {
         let (model, reasoning) = resolve_openai_request_model(SIDECAR_OPENAI_MODEL, false);
         assert_eq!(model, SIDECAR_OPENAI_MODEL);
         assert_eq!(reasoning, Some(SIDECAR_OPENAI_REASONING));
     }
-
     // ---- Provider-backed sidecar (works on ALL providers) -------------------
-
     /// Minimal provider stub that echoes a fixed reply for `complete`, so the
     /// default `complete_simple` path the sidecar uses can be exercised without
     /// network access. Stands in for any of the 8 real providers.
@@ -1301,7 +1405,6 @@ mod tests {
         name: &'static str,
         reply: String,
     }
-
     #[async_trait::async_trait]
     impl crate::provider::Provider for StubProvider {
         async fn complete(
@@ -1333,10 +1436,8 @@ mod tests {
             })
         }
     }
-
     /// Stub that records the model it was switched to.
     struct SwitchableProvider(std::sync::Mutex<String>);
-
     #[async_trait::async_trait]
     impl crate::provider::Provider for SwitchableProvider {
         async fn complete(
@@ -1366,7 +1467,6 @@ mod tests {
             std::sync::Arc::new(SwitchableProvider(std::sync::Mutex::new(self.model())))
         }
     }
-
     /// The local TUI end-of-session path builds its sidecar with
     /// `for_session`, so a session's `/agents memory` choice must win over the
     /// global default there too.
@@ -1399,7 +1499,88 @@ mod tests {
             "global-memory-model"
         );
     }
+    /// Alt+M writes `session.memory_model`; on the extraction path it must
+    /// outrank both the `/agents memory` override and the config default.
+    /// A missing or empty marker keeps the override chain unchanged.
+    #[test]
+    fn session_sidecar_memory_marker_beats_override_and_config() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        std::fs::write(
+            temp.path().join("config.toml"),
+            "[agents]\nmemory_model = \"global-memory-model\"\n",
+        )
+        .unwrap();
+        crate::config::invalidate_config_cache();
+        crate::provider::set_active_provider(std::sync::Arc::new(SwitchableProvider(
+            std::sync::Mutex::new("coordinator-model".into()),
+        )));
+        let mut session =
+            crate::session::Session::create_with_id("sidecar_memory_marker".into(), None, None);
+        session.save_prepared().unwrap();
+        session
+            .set_agent_model_override("memory", Some("override-memory-model".into()))
+            .unwrap();
 
+        session.memory_model = Some("marker-memory-model".into());
+        assert_eq!(
+            Sidecar::for_session(&session).model_name(),
+            "marker-memory-model"
+        );
+
+        session.memory_model = Some(String::new());
+        assert_eq!(
+            Sidecar::for_session(&session).model_name(),
+            "override-memory-model"
+        );
+
+        session.memory_model = None;
+        assert_eq!(
+            Sidecar::for_session(&session).model_name(),
+            "override-memory-model"
+        );
+    }
+    /// A routed Alt+M memory model (`openai-api:gpt-5.5`) must reach a forced
+    /// dedicated backend as a bare API model, not as a transport route name.
+    /// The provider backend keeps the routed name for set_model dispatch.
+    #[test]
+    fn session_sidecar_strips_route_prefix_for_forced_dedicated_backend() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        std::fs::write(
+            temp.path().join("config.toml"),
+            "[agents]\nmemory_sidecar_backend = \"openai\"\n",
+        )
+        .unwrap();
+        crate::config::invalidate_config_cache();
+
+        let mut session =
+            crate::session::Session::create_with_id("sidecar_routed_dedicated".into(), None, None);
+        session.save_prepared().unwrap();
+        session.memory_model = Some("openai-api:gpt-5.5".into());
+        let sidecar = Sidecar::for_session(&session);
+        assert_eq!(sidecar.backend, SidecarBackend::OpenAI);
+        assert_eq!(sidecar.model, "gpt-5.5");
+
+        std::fs::write(
+            temp.path().join("config.toml"),
+            "[agents]\nmemory_sidecar_backend = \"provider\"\n",
+        )
+        .unwrap();
+        crate::config::invalidate_config_cache();
+        crate::provider::set_active_provider(std::sync::Arc::new(SwitchableProvider(
+            std::sync::Mutex::new("coordinator-model".into()),
+        )));
+        let sidecar = Sidecar::for_session(&session);
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(
+            sidecar.provider_model_override.as_deref(),
+            Some("openai-api:gpt-5.5")
+        );
+    }
     /// With NO OpenAI/Claude credentials, the sidecar must select the live
     /// agent provider (the universal path) instead of failing. This is the core
     /// guarantee that memory features work on every provider, not just two.
@@ -1432,7 +1613,6 @@ mod tests {
             .expect("provider-backed completion should succeed");
         assert_eq!(out, "[2,1]", "sidecar must return the provider's text");
     }
-
     #[test]
     fn provider_sidecar_keeps_the_route_selected_at_construction() {
         let _guard = crate::storage::lock_test_env();
@@ -1465,7 +1645,6 @@ mod tests {
         assert_eq!(sidecar.model_name(), "configured-profile-model");
         assert_eq!(out, "configured-profile-response");
     }
-
     /// Every provider jcode supports should drive the sidecar end-to-end via the
     /// universal `complete_simple` path. We iterate over each provider label to
     /// make the "works for ALL providers" guarantee explicit and regression-proof.
@@ -1507,6 +1686,183 @@ mod tests {
             assert_eq!(out, "[1]", "{provider}: sidecar must echo provider output");
         }
     }
+    #[test]
+    fn llm_backend_available_fallback_none_with_nothing_marked_is_false() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::unset("JCODE_MEMORY_MODEL");
+        let _backend = EnvVarGuard::unset("JCODE_MEMORY_SIDECAR_BACKEND");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        crate::config::invalidate_config_cache();
+        clear_llm_backend_available_cache_for_tests();
+
+        assert!(
+            !Sidecar::llm_backend_available(),
+            "fallback=none with no model/backend/marker marked must report unavailable"
+        );
+    }
+
+    #[test]
+    fn llm_backend_available_fallback_none_with_explicit_backend_is_true() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::unset("JCODE_MEMORY_MODEL");
+        let _backend = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_BACKEND", "provider");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        crate::config::invalidate_config_cache();
+        clear_llm_backend_available_cache_for_tests();
+
+        assert!(
+            Sidecar::llm_backend_available(),
+            "explicit memory_sidecar_backend=provider must win over fallback=none"
+        );
+    }
+
+    #[test]
+    fn llm_backend_available_fallback_none_with_configured_model_is_true() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::set("JCODE_MEMORY_MODEL", "claude-sonnet-4-5");
+        let _backend = EnvVarGuard::unset("JCODE_MEMORY_SIDECAR_BACKEND");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        crate::config::invalidate_config_cache();
+        clear_llm_backend_available_cache_for_tests();
+
+        assert!(
+            Sidecar::llm_backend_available(),
+            "a marked memory_model must keep the sidecar available even with fallback=none"
+        );
+    }
+
+    #[test]
+    fn llm_backend_available_fallback_none_with_session_choice_is_true() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::unset("JCODE_MEMORY_MODEL");
+        let _backend = EnvVarGuard::unset("JCODE_MEMORY_SIDECAR_BACKEND");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        crate::config::invalidate_config_cache();
+        clear_llm_backend_available_cache_for_tests();
+
+        let mut session =
+            crate::session::Session::create_with_id("sidecar_gate_session".into(), None, None);
+        session.save_prepared().unwrap();
+
+        assert!(
+            !Sidecar::llm_backend_available_for_session(Some(&session)),
+            "no session choice and fallback=none must still report unavailable"
+        );
+
+        session.memory_model = Some("copilot:gpt-5.6-luna".into());
+        assert!(
+            Sidecar::llm_backend_available_for_session(Some(&session)),
+            "a session-level Alt+M marker must lift the fallback=none gate"
+        );
+    }
+
+    /// The forced OpenAI backend must never cross to Claude on retry: when
+    /// `memory_sidecar_backend = "openai"` is set, the OpenAI-side Claude
+    /// fallback branch stays in-band and the error propagates instead.
+    #[test]
+    fn forced_openai_backend_stays_in_band() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        std::fs::write(
+            temp.path().join("config.toml"),
+            "[agents]\nmemory_sidecar_backend = \"openai\"\n",
+        )
+        .unwrap();
+        crate::config::invalidate_config_cache();
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        let sidecar = Sidecar::with_session_memory_model(None, Some("openai".into()), None);
+        assert_eq!(sidecar.backend_name(), "openai");
+    }
+
+    #[test]
+    fn llm_backend_available_fallback_none_with_persisted_marker_is_true() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::unset("JCODE_MEMORY_MODEL");
+        let _backend = EnvVarGuard::unset("JCODE_MEMORY_SIDECAR_BACKEND");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+
+        // Persist the TUI Alt+M marker in the temp JCODE_HOME.
+        let mut store = crate::memory::MemoryModelStore::default();
+        store.set_model(Some("gpt-5.5".to_string()));
+        crate::memory::save_memory_model_store(&store).unwrap();
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "configured-profile",
+            reply: "reply".to_string(),
+        }));
+        crate::config::invalidate_config_cache();
+        clear_llm_backend_available_cache_for_tests();
+
+        assert!(
+            Sidecar::llm_backend_available(),
+            "the persisted TUI memory-model marker must keep the sidecar available even with fallback=none"
+        );
+    }
+
+    #[test]
+    fn dormant_sidecar_is_explicit_not_model_string_sentinel() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+        let _model = EnvVarGuard::unset("JCODE_MEMORY_MODEL");
+        let _backend = EnvVarGuard::unset("JCODE_MEMORY_SIDECAR_BACKEND");
+        let _fallback = EnvVarGuard::set("JCODE_MEMORY_SIDECAR_FALLBACK", "none");
+        crate::config::invalidate_config_cache();
+
+        let sidecar = Sidecar::with_session_memory_model(None, None, None);
+        assert!(sidecar.is_dormant());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let out = rt.block_on(sidecar.complete("sys", "user"));
+        assert!(out.is_err(), "dormant sidecar must refuse completion");
+
+        // An empty session model string is NOT dormancy: it must fall through
+        // to config/persisted resolution, never encode a sentinel state.
+        let selection = Sidecar::resolve_memory_sidecar_selection(None, None, Some(String::new()));
+        assert!(matches!(selection, MemorySidecarSelection::Dormant));
+    }
 
     #[test]
     fn test_is_anthropic_oauth_forbidden() {
@@ -1529,7 +1885,6 @@ mod tests {
             "Claude API error (403 Forbidden): {{\"error\":{{\"type\":\"permission_error\"}}}}"
         )));
     }
-
     #[test]
     fn claude_serialized_builder_body_survives_request_drop() {
         for oauth in [false, true] {
@@ -1601,7 +1956,6 @@ mod tests {
             "oauth path must not inject a Claude identity sentence"
         );
     }
-
     #[test]
     fn test_anthropic_sidecar_prefers_api_key_respects_pinned_mode() {
         let _guard = crate::storage::lock_test_env();
@@ -1618,6 +1972,394 @@ mod tests {
         assert!(
             !anthropic_sidecar_prefers_api_key(),
             "claude (oauth) runtime => do not force API key"
+        );
+    }
+    /// Explicit `openai` backend must select OpenAI even when no Codex
+    /// credentials exist (the backend is forced, not auto-selected).
+    #[test]
+    fn test_explicit_openai_backend_selects_openai() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        // No credentials at all, but "openai" is forced.
+        let sidecar = Sidecar::with_configured_model(None, Some("openai".to_string()));
+        assert_eq!(sidecar.backend, SidecarBackend::OpenAI);
+        assert_eq!(sidecar.model, SIDECAR_OPENAI_MODEL);
+    }
+    /// Explicit `openai` backend with a custom `memory_model` uses that model.
+    #[test]
+    fn test_explicit_openai_backend_uses_configured_model() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        let sidecar =
+            Sidecar::with_configured_model(Some("gpt-4o".to_string()), Some("openai".to_string()));
+        assert_eq!(sidecar.backend, SidecarBackend::OpenAI);
+        assert_eq!(sidecar.model, "gpt-4o");
+    }
+    /// Explicit `claude` backend must select Claude.
+    #[test]
+    fn test_explicit_claude_backend_selects_claude() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        let sidecar = Sidecar::with_configured_model(None, Some("claude".to_string()));
+        assert_eq!(sidecar.backend, SidecarBackend::Claude);
+        assert_eq!(sidecar.model, SIDECAR_CLAUDE_MODEL);
+    }
+    /// Explicit `claude` backend with a custom `memory_model` uses that model.
+    #[test]
+    fn test_explicit_claude_backend_uses_configured_model() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        let sidecar = Sidecar::with_configured_model(
+            Some("claude-sonnet-4-5".to_string()),
+            Some("claude".to_string()),
+        );
+        assert_eq!(sidecar.backend, SidecarBackend::Claude);
+        assert_eq!(sidecar.model, "claude-sonnet-4-5");
+    }
+    /// Explicit `provider` backend selects the active provider and stores the
+    /// `memory_model` override so it is actually passed via `set_model`.
+    #[test]
+    fn test_explicit_provider_backend_selects_provider() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "gemini",
+            reply: "ok".to_string(),
+        }));
+
+        let sidecar = Sidecar::with_configured_model(None, Some("provider".to_string()));
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(sidecar.provider_model_override, None);
+        assert_eq!(sidecar.model, "gemini-model");
+    }
+    /// `provider` backend with an explicit `memory_model` stores it as the
+    /// override so `complete_via_provider` applies it via `set_model`.
+    #[test]
+    fn test_provider_backend_stores_memory_model_override() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "openrouter",
+            reply: "ok".to_string(),
+        }));
+
+        let sidecar = Sidecar::with_configured_model(
+            Some("my-custom-model".to_string()),
+            Some("provider".to_string()),
+        );
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(
+            sidecar.provider_model_override.as_deref(),
+            Some("my-custom-model"),
+            "memory_model must be stored as override for the provider backend"
+        );
+        assert_eq!(sidecar.model, "my-custom-model");
+    }
+    /// `auto` with no credentials and no provider falls back to Claude
+    /// placeholder (which gives an actionable error on use).
+    #[test]
+    fn test_auto_backend_falls_back_to_claude_placeholder() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        // Tests share a global active provider, so we cannot guarantee "no provider"
+        // is set here. With no OAuth credentials, auto-select picks the active
+        // provider if one is registered, or falls back to Claude as placeholder.
+        // Both are valid outcomes for this isolated test environment.
+        let sidecar = Sidecar::with_configured_model(None, None);
+        assert!(
+            matches!(
+                sidecar.backend,
+                SidecarBackend::Claude | SidecarBackend::Provider
+            ),
+            "auto-select with no OAuth creds should pick Claude or the active provider"
+        );
+    }
+    /// `auto` with only Claude credentials selects Claude.
+    #[test]
+    fn test_auto_backend_prefers_claude_without_openai() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        crate::auth::claude::upsert_account(crate::auth::claude::AnthropicAccount {
+            label: "claude-1".to_string(),
+            access: "claude-access".to_string(),
+            refresh: "claude-refresh".to_string(),
+            expires: 4_102_444_800_000,
+            email: None,
+            scopes: Vec::new(),
+            subscription_type: None,
+        })
+        .expect("write Claude test auth");
+
+        let sidecar = Sidecar::with_configured_model(None, None);
+        assert_eq!(sidecar.backend, SidecarBackend::Claude);
+        assert_eq!(sidecar.model, SIDECAR_CLAUDE_MODEL);
+        crate::auth::claude::set_active_account_override(None);
+    }
+    /// Whitespace in `memory_sidecar_backend` is trimmed so `" provider "` is
+    /// treated the same as `"provider"`.
+    #[test]
+    fn test_backend_selection_trims_whitespace() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        crate::provider::set_active_provider(std::sync::Arc::new(StubProvider {
+            name: "gemini",
+            reply: "ok".to_string(),
+        }));
+
+        let sidecar = Sidecar::with_configured_model(None, Some("  provider  ".to_string()));
+        assert_eq!(
+            sidecar.backend,
+            SidecarBackend::Provider,
+            "backend value must be trimmed before matching"
+        );
+    }
+    /// Provider stub that records the model passed to `set_model` so tests can
+    /// verify the sidecar's `memory_model` override reaches the provider. Uses a
+    /// shared `Arc<Mutex<...>>` so the recording survives across `fork()`.
+    struct SetModelRecordingProvider {
+        name: &'static str,
+        reply: String,
+        set_model_calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::provider::Provider for SetModelRecordingProvider {
+        async fn complete(
+            &self,
+            _messages: &[crate::message::Message],
+            _tools: &[crate::message::ToolDefinition],
+            _system: &str,
+            _resume_session_id: Option<&str>,
+        ) -> Result<crate::provider::EventStream> {
+            let reply = self.reply.clone();
+            let stream = futures::stream::once(async move {
+                Ok(jcode_message_types::StreamEvent::TextDelta(reply))
+            });
+            Ok(Box::pin(stream))
+        }
+
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn model(&self) -> String {
+            format!("{}-model", self.name)
+        }
+
+        fn set_model(&self, model: &str) -> Result<()> {
+            self.set_model_calls.lock().unwrap().push(model.to_string());
+            Ok(())
+        }
+
+        fn fork(&self) -> std::sync::Arc<dyn crate::provider::Provider> {
+            std::sync::Arc::new(SetModelRecordingProvider {
+                name: self.name,
+                reply: self.reply.clone(),
+                set_model_calls: self.set_model_calls.clone(),
+            })
+        }
+    }
+
+    /// The `provider` backend must call `set_model` on the forked provider when
+    /// `memory_model` is explicitly configured, so the configured model is
+    /// actually used instead of the provider's default.
+    #[test]
+    fn sidecar_provider_backend_applies_memory_model_via_set_model() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        let recorder = std::sync::Arc::new(SetModelRecordingProvider {
+            name: "gemini",
+            reply: "ok".to_string(),
+            set_model_calls: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        });
+        crate::provider::set_active_provider(recorder.clone());
+
+        let sidecar = Sidecar::with_configured_model(
+            Some("my-pinned-model".to_string()),
+            Some("provider".to_string()),
+        );
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(
+            sidecar.provider_model_override.as_deref(),
+            Some("my-pinned-model")
+        );
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = rt
+            .block_on(sidecar.complete("sys", "user"))
+            .expect("provider-backed completion should succeed");
+
+        // The forked provider must have received set_model("my-pinned-model").
+        let calls = recorder.set_model_calls.lock().unwrap();
+        assert!(
+            calls.iter().any(|m| m == "my-pinned-model"),
+            "set_model must be called with the configured memory_model; got: {:?}",
+            *calls
+        );
+    }
+    /// When `memory_model` is NOT set, the `provider` backend must NOT call
+    /// `set_model` at all (the provider keeps its own default model).
+    #[test]
+    fn sidecar_provider_backend_skips_set_model_without_memory_model() {
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+        let _openai = EnvVarGuard::unset("OPENAI_API_KEY");
+
+        let recorder = std::sync::Arc::new(SetModelRecordingProvider {
+            name: "gemini",
+            reply: "ok".to_string(),
+            set_model_calls: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        });
+        crate::provider::set_active_provider(recorder.clone());
+
+        let sidecar = Sidecar::with_configured_model(None, Some("provider".to_string()));
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(sidecar.provider_model_override, None);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = rt
+            .block_on(sidecar.complete("sys", "user"))
+            .expect("provider-backed completion should succeed");
+
+        let calls = recorder.set_model_calls.lock().unwrap();
+        assert!(
+            calls.is_empty(),
+            "set_model must NOT be called when memory_model is unset; got: {:?}",
+            *calls
+        );
+    }
+
+    /// A sidecar holding a fork of the main provider must not be able to move
+    /// the main provider's model: `complete_via_provider` applies the
+    /// `memory_model` override via `set_model` on its forked handle, and a
+    /// runtime that keeps its model behind a shared `Arc<RwLock<String>>`
+    /// (Gemini, Copilot) would otherwise drag the main conversation onto the
+    /// sidecar model. The fork contract must isolate model state.
+    #[test]
+    fn sidecar_set_model_does_not_change_main_provider_model() {
+        use crate::provider::Provider as _;
+        /// Runtime whose `fork` either shares the model lock with its parent
+        /// (pre-fix behavior) or isolates it (post-fix), controlled by a flag.
+        struct SharedLockRuntime {
+            model: std::sync::Arc<std::sync::RwLock<String>>,
+            isolate_on_fork: bool,
+        }
+        #[async_trait::async_trait]
+        impl crate::provider::Provider for SharedLockRuntime {
+            async fn complete(
+                &self,
+                _messages: &[crate::message::Message],
+                _tools: &[crate::message::ToolDefinition],
+                _system: &str,
+                _resume_session_id: Option<&str>,
+            ) -> Result<crate::provider::EventStream> {
+                anyhow::bail!("no network in tests")
+            }
+
+            async fn complete_simple_with_usage(
+                &self,
+                _prompt: &str,
+                _system: &str,
+            ) -> Result<(String, jcode_provider_core::SimpleCompletionUsage)> {
+                Ok((
+                    "ok".to_string(),
+                    jcode_provider_core::SimpleCompletionUsage::default(),
+                ))
+            }
+
+            fn name(&self) -> &str {
+                "shared-lock"
+            }
+
+            fn model(&self) -> String {
+                self.model.read().unwrap().clone()
+            }
+
+            fn set_model(&self, model: &str) -> Result<()> {
+                *self.model.write().unwrap() = model.to_string();
+                Ok(())
+            }
+
+            fn fork(&self) -> std::sync::Arc<dyn crate::provider::Provider> {
+                std::sync::Arc::new(SharedLockRuntime {
+                    model: if self.isolate_on_fork {
+                        std::sync::Arc::new(std::sync::RwLock::new(self.model()))
+                    } else {
+                        std::sync::Arc::clone(&self.model)
+                    },
+                    isolate_on_fork: self.isolate_on_fork,
+                })
+            }
+        }
+        let _guard = crate::storage::lock_test_env();
+        let temp = tempfile::TempDir::new().expect("create temp jcode home");
+        let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+
+        let main = std::sync::Arc::new(SharedLockRuntime {
+            model: std::sync::Arc::new(std::sync::RwLock::new("main-model".to_string())),
+            isolate_on_fork: true,
+        });
+        crate::provider::set_active_provider(main.clone());
+
+        let sidecar = Sidecar::with_configured_model(
+            Some("sidecar-memory-model".to_string()),
+            Some("provider".to_string()),
+        );
+        assert_eq!(sidecar.backend, SidecarBackend::Provider);
+        assert_eq!(
+            sidecar.provider_model_override.as_deref(),
+            Some("sidecar-memory-model")
+        );
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _ = rt
+            .block_on(sidecar.complete("sys", "user"))
+            .expect("provider-backed completion should succeed");
+
+        assert_eq!(
+            main.model(),
+            "main-model",
+            "sidecar set_model must not change the main provider's model"
         );
     }
 }

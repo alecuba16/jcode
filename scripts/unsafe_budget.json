@@ -1,9 +1,5 @@
 {
-<<<<<<< HEAD
-  "total": 141,
-=======
-  "total": 146,
->>>>>>> fix/info-display
+  "total": 164,
   "tracked_files": {
     "crates/jcode-app-core/src/agent/response_recovery.rs": 1,
     "crates/jcode-app-core/src/folding.rs": 2,

@@ -763,6 +763,9 @@ fn enqueue_soft_interrupt_ref(
         pending.len()
     ));
     drop(pending);
+    // Same rule as `enqueue_soft_interrupt`: an agent blocked in `bg wait`
+    // or a user-prompt wait only wakes on this notification, so a queued
+    // user message alone would sit unanswered until the wait times out.
     if matches!(
         source,
         SoftInterruptSource::User | SoftInterruptSource::JarvisUser

@@ -102,6 +102,8 @@ pub(super) fn handle_tick(app: &mut App) -> bool {
     app.maybe_capture_runtime_memory_heartbeat();
     app.maybe_release_idle_heap();
     needs_redraw |= app.poll_idle_hibernation();
+    // Queue an automatic memory optimization pass when idle/bg-waiting.
+    app.poll_memory_optimize();
     // Surface the cold-cache transcript warning the moment the TTL expires
     // while idle, not only when the next request starts.
     needs_redraw |= app.maybe_push_idle_cold_cache_warning();
@@ -684,6 +686,11 @@ pub(super) fn record_turn_stream_window(app: &mut App) {
 
 pub(super) fn finish_turn(app: &mut App) {
     app.remember_terminal_title_work();
+    // A memory-optimize pass that reached turn end committed successfully:
+    // drop its pre-pass snapshot instead of restoring it.
+    if let Some(backup) = app.memory_optimize.backup.take() {
+        backup.discard();
+    }
     let elapsed = app.visible_turn_elapsed();
     record_turn_stream_window(app);
     app.is_processing = false;
