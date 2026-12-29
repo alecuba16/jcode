@@ -4,6 +4,13 @@ use super::catalog_routes::{
     remote_model_routes_lightweight_fallback, simplified_model_routes_for_picker,
 };
 use super::external::CURSOR_ACP_RUNTIME;
+use super::{EventStream, Message, ModelCatalogRefreshSummary, ProviderRegistry, ToolDefinition};
+use super::{
+    enter_test_runtime, test_failing_cursor_acp_runtime, test_multi_provider_with_cursor,
+    test_multi_provider_with_cursor_acp, test_multi_provider_with_openai,
+    with_clean_provider_test_env,
+};
+use crate::provider::{ActiveProvider, Provider};
 
 /// Cursor ACP advertises foundation models from multiple vendors under one
 /// provider label. The names-only remote fallback must label every advertised
@@ -235,8 +242,8 @@ fn append_cursor_acp_routes_appends_when_slot_is_populated() {
             .iter()
             .all(|r| { r.provider == "Cursor ACP" && r.api_method == "cursor-acp" && r.available })
     );
-    // The stub advertises two models.
-    assert_eq!(routes.len(), 2);
+    // The stub advertises three models.
+    assert_eq!(routes.len(), 3);
 }
 
 /// `append_cursor_acp_routes` is a no-op when no Cursor ACP runtime is
@@ -348,6 +355,68 @@ async fn failed_refresh_under_active_cursor_acp_is_an_error() {
     assert!(ok.is_ok(), "inactive cursor-acp failure must stay optional");
 }
 
+/// While Cursor ACP is selected, a previously selected compatible profile can
+/// stay marked active in the profile slot. Its refresh failure (offline
+/// endpoint, expired key) must stay optional: the successful Cursor ACP
+/// catalog refresh is the user's actual selection and must report success.
+#[tokio::test]
+async fn stale_compatible_profile_failure_stays_optional_under_cursor_acp() {
+    let provider = test_multi_provider_with_cursor_acp();
+    // A compatible profile that fails every refresh, still marked active from
+    // the pre-switch selection.
+    #[derive(Clone, Default)]
+    struct FailingProfileProbe;
+    #[async_trait::async_trait]
+    impl Provider for FailingProfileProbe {
+        async fn complete(
+            &self,
+            _: &[Message],
+            _: &[ToolDefinition],
+            _: &str,
+            _: Option<&str>,
+        ) -> anyhow::Result<EventStream> {
+            unreachable!("catalog refresh must not complete a prompt")
+        }
+        fn name(&self) -> &'static str {
+            "stale-profile"
+        }
+        fn model(&self) -> String {
+            "stale-fallback".into()
+        }
+        fn fork(&self) -> std::sync::Arc<dyn Provider> {
+            std::sync::Arc::new(self.clone())
+        }
+        async fn prefetch_models(&self) -> anyhow::Result<()> {
+            anyhow::bail!("stale profile endpoint offline")
+        }
+        async fn refresh_model_catalog(&self) -> anyhow::Result<ModelCatalogRefreshSummary> {
+            anyhow::bail!("stale profile endpoint offline")
+        }
+    }
+    let registry = ProviderRegistry::new(&provider);
+    registry.install_compatible_profile("stale-profile", std::sync::Arc::new(FailingProfileProbe));
+    registry.set_active_compatible_profile("stale-profile");
+
+    // The ACP runtime itself refreshes fine.
+    provider.set_active_provider_external(CURSOR_ACP_RUNTIME);
+    let result = Provider::refresh_model_catalog(&provider).await;
+    assert!(
+        result.is_ok(),
+        "a stale compatible profile's offline endpoint must not fail the active Cursor ACP refresh: {result:?}"
+    );
+
+    // Without Cursor ACP selected, the same active-profile failure must stay
+    // a hard error so a broken active catalog is never silently accepted.
+    provider.set_active_provider_external("other-external");
+    let result = Provider::refresh_model_catalog(&provider).await;
+    assert!(
+        result.is_err(),
+        "an active compatible profile failure must remain an error when cursor-acp is not selected"
+    );
+}
+
 mod cursor_acp_switch_tests {
+    use super::super::*;
+    use super::CURSOR_ACP_RUNTIME;
     include!("cursor_acp_switch_tests.rs");
 }

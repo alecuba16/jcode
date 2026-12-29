@@ -1965,6 +1965,9 @@ fn opus_55_empty_signed_thinking_is_replayed_unchanged() {
 #[path = "anthropic_tests_additional_tests.rs"]
 mod additional_direct_api_url_supports_standard_and_profile_overrides;
 
+#[path = "anthropic_tests/override_headers_tests.rs"]
+mod override_headers_tests;
+
 #[tokio::test]
 async fn config_header_overrides_apply_on_the_wire_and_replace_built_in_headers() {
     use std::io::{Read, Write};
@@ -2035,29 +2038,20 @@ async fn config_header_overrides_apply_on_the_wire_and_replace_built_in_headers(
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("capture server saw the request");
     let lines: Vec<&str> = raw.lines().take_while(|line| !line.is_empty()).collect();
-    let user_agents: Vec<&str> = lines
-        .iter()
-        .filter(|line| line.to_ascii_lowercase().starts_with("user-agent:"))
-        .map(|line| {
-            line.split_once(':')
-                .map(|(_, value)| value.trim())
-                .unwrap_or("")
-        })
-        .collect();
+    let header_values = |prefix: &str| {
+        lines
+            .iter()
+            .filter(|line| line.to_ascii_lowercase().starts_with(prefix))
+            .map(|line| line.split_once(':').map(|(_, v)| v.trim()).unwrap_or(""))
+            .collect::<Vec<_>>()
+    };
+    let user_agents = header_values("user-agent:");
     assert_eq!(
         user_agents,
         vec!["corp-agent/9.9"],
         "exactly one User-Agent, the configured one:\n{raw}"
     );
-    let betas: Vec<&str> = lines
-        .iter()
-        .filter(|line| line.to_ascii_lowercase().starts_with("anthropic-beta:"))
-        .map(|line| {
-            line.split_once(':')
-                .map(|(_, value)| value.trim())
-                .unwrap_or("")
-        })
-        .collect();
+    let betas = header_values("anthropic-beta:");
     assert_eq!(
         betas,
         vec!["corp-beta"],

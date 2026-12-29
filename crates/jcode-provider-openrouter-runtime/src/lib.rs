@@ -826,6 +826,8 @@ pub fn maybe_schedule_standard_openrouter_catalog_refresh(context: &'static str)
             jcode_provider_core::shared_http_client(),
             api_base,
             auth,
+            // The standard OpenRouter catalog targets canonical openrouter.ai;
+            // only global [provider] overrides apply (no named profile).
             resolved_global_http_header_overrides_or_log(
                 &jcode_base::config::config().provider,
                 "openrouter",
@@ -2300,6 +2302,8 @@ impl OpenRouterProvider {
             provider_pin: Arc::new(Mutex::new(None)),
             endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
             endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
+            // Global [provider] overrides only: this runtime has no named
+            // profile, so there is no per-profile layer to merge.
             http_header_overrides: resolved_profile_http_header_overrides(
                 &jcode_base::config::config().provider,
                 None,
@@ -2458,6 +2462,8 @@ impl OpenRouterProvider {
             provider_pin: Arc::new(Mutex::new(None)),
             endpoints_cache: Arc::new(RwLock::new(HashMap::new())),
             endpoint_refresh: Arc::new(Mutex::new(EndpointRefreshTracker::default())),
+            // Global [provider] overrides only: this runtime has no named
+            // profile, so there is no per-profile layer to merge.
             http_header_overrides: resolved_profile_http_header_overrides(
                 &jcode_base::config::config().provider,
                 None,

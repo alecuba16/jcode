@@ -393,6 +393,25 @@ mod tests {
     }
 
     #[test]
+    fn cursor_acp_ladder_not_capped_by_current_variant() {
+        // The bracket marks the selected variant, not the ceiling: the catalog
+        // can advertise higher-effort variants of the same base model, and the
+        // runtime validates the final choice itself.
+        assert_eq!(
+            inferred_reasoning_efforts(Some("cursor-acp"), Some("future[effort=high]")),
+            CURSOR_ACP_SELECTABLE_EFFORTS
+        );
+        assert_eq!(
+            inferred_reasoning_efforts(Some("Cursor ACP"), Some("future[reasoning=low]")),
+            CURSOR_ACP_SELECTABLE_EFFORTS
+        );
+        assert_eq!(
+            inferred_reasoning_efforts(Some("cursor-acp"), Some("future-a-2099[]")),
+            CURSOR_ACP_SELECTABLE_EFFORTS
+        );
+    }
+
+    #[test]
     fn zai_and_glm_identities_expose_openai_efforts() {
         assert_eq!(
             inferred_reasoning_efforts(Some("Z.AI"), Some("glm-5.3")),

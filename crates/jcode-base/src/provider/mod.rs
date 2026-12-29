@@ -2276,7 +2276,7 @@ impl Provider for MultiProvider {
         ) {
             return false;
         }
-        self.active_execution_provider()
+        self.active_media_capability_provider()
             .is_some_and(|p| p.supports_image_input())
     }
 

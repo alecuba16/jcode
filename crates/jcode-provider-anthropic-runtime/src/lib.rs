@@ -946,8 +946,10 @@ impl AnthropicProvider {
         if self.tenant.is_some() {
             return format!("tenant-session::{}", self.oauth_session_id);
         }
-        if oauth {
-            catalog::local_scope_for_route(true, self.oauth_account_label().as_deref())
+        if oauth && let Some(label) = self.oauth_account_label() {
+            format!("oauth::{label}")
+        } else if oauth {
+            catalog::local_scope_for_route(true, None)
         } else {
             // The cache identity must hash the credential that actually signs
             // direct catalog requests. A `[provider.headers]` x-api-key override

@@ -124,16 +124,6 @@ pub(super) async fn run_default_command(args: Args, serverless_pending: bool) ->
         None
     };
 
-    if server_running && explicit_provider_or_model && initial_model_spec.is_none() {
-        output::stderr_info(
-            "Server already running; provider-only flags without --model only apply when starting a new server.",
-        );
-        output::stderr_info(format!(
-            "Current server settings control `/model`. Pass `--model <id>` or restart server to apply: --provider {}",
-            args.provider.as_arg_value(),
-        ));
-    }
-
     if server_running && explicit_tool_options {
         output::stderr_info(
             "Server already running; tool flags only apply when starting a new server. Restart server or edit [tools] in config.toml to change the active toolset.",
