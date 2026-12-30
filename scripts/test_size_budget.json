@@ -13,7 +13,7 @@
     "crates/jcode-app-core/src/tool/browser_fast_tests.rs": 1287,
     "crates/jcode-app-core/src/tool/selfdev/tests.rs": 1325,
     "crates/jcode-app-core/src/tool/tests.rs": 1910,
-    "crates/jcode-base/src/background/tests.rs": 1220,
+    "crates/jcode-base/src/background/tests.rs": 1221,
     "crates/jcode-base/src/config_tests.rs": 1483,
     "crates/jcode-base/src/live_tests.rs": 3046,
     "crates/jcode-base/src/mobile_runner_local_tests.rs": 1251,
