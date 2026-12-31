@@ -84,7 +84,7 @@ impl Broker {
             .redirect(reqwest::redirect::Policy::none())
             // Both authorization codes and refresh tokens are single-use.
             .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(10))
             .build()
             .ok()?;
         Some(Self {
