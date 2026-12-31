@@ -62,8 +62,6 @@ impl Broker {
 
     #[cfg(any(target_os = "linux", test))]
     fn configured(bytes: &[u8]) -> Option<Self> {
-        use std::time::Duration;
-
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Credentials<'a> {
