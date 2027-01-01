@@ -354,11 +354,7 @@ impl DaemonSession {
     }
 
     async fn read_event(&self) -> Result<ServerEvent> {
-        loop {
-            if let Some(event) = self.read_event_past_decision_ack().await? {
-                return Ok(event);
-            }
-        }
+        self.read_event_mapping_decision_ack().await
     }
 
     /// Swap in a fresh daemon connection, keeping ids and UI state.
