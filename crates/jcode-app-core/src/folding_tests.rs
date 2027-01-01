@@ -549,7 +549,7 @@ fn prune_keeps_grants_for_restored_originals() {
     assert_eq!(ref_a, ref_b);
     assert!(record_owner(&dir, &ref_b, "session-b"));
     // The stale prune list now includes the ref that is back on disk.
-    prune_owners(&dir, &[ref_b.clone()]);
+    prune_owners(&dir, std::slice::from_ref(&ref_b));
     assert!(owned_by(&dir, &ref_b, "session-b"), "fresh grant survives");
     assert!(
         owned_by(&dir, &ref_b, "session-a"),
@@ -557,7 +557,7 @@ fn prune_keeps_grants_for_restored_originals() {
     );
     // A pruned ref that is truly gone still loses its grants.
     std::fs::remove_file(dir.join(&ref_b)).unwrap();
-    prune_owners(&dir, &[ref_b.clone()]);
+    prune_owners(&dir, std::slice::from_ref(&ref_b));
     assert!(!owned_by(&dir, &ref_b, "session-a"));
     assert!(!owned_by(&dir, &ref_b, "session-b"));
 }

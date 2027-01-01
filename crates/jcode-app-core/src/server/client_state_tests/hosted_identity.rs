@@ -69,10 +69,6 @@ enum Snapshot {
     Catalog,
 }
 
-#[expect(
-    clippy::await_holding_lock,
-    reason = "serialize temporary test storage and hold the agent for the entire active turn"
-)]
 async fn busy_snapshot(request: Snapshot) -> Result<(TurnIdentity, Vec<ServerEvent>)> {
     let _lock = crate::storage::lock_test_env();
     let home = tempfile::TempDir::new()?;

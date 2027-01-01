@@ -167,7 +167,7 @@ async fn guarded_salvage_does_not_deadlock_against_assignment_and_member_writer(
         .await
         .expect("assignment must not freeze either")
         .expect("assignment task panicked");
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), writer)
+    tokio::time::timeout(std::time::Duration::from_secs(10), writer)
         .await
         .expect("member writer must not freeze")
         .expect("writer task panicked");

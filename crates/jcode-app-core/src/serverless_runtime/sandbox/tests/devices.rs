@@ -345,7 +345,7 @@ async fn one_mobile_chat_can_opt_in_without_borrowing_other_accounts_or_chats() 
         cold.contains("No execution environment") && !cold.contains("from-alice-device"),
         "{cold}"
     );
-    assert_eq!(rows, [both.clone()]);
+    assert_eq!(rows, std::slice::from_ref(&both));
     // Even a malformed switch cannot leave tools pointing at the laptop.
     for invalid in [
         select(""),

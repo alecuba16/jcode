@@ -233,7 +233,7 @@ async fn accept_worker_grant(
         .filter_map(|line| line.split_once(':'))
         .filter_map(|(name, value)| {
             name.eq_ignore_ascii_case(TURN_ID_HEADER)
-                .then(|| value.trim())
+                .then_some(value.trim())
         })
         .collect();
     assert_eq!(turn_headers, recovery.as_slice());
