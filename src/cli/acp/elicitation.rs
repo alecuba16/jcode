@@ -487,3 +487,30 @@ impl AcpRuntime {
         }
     }
 }
+
+impl DaemonSession {
+    /// Read the next daemon event, skipping bare `Done` acknowledgments for our
+    /// own `decision_response`. The daemon answers those with the same event
+    /// shape it uses to end a turn, so swallowing them here keeps every reader
+    /// (idle drain, prompt loop, resume, wait helpers) from mistaking an
+    /// acknowledgment for a turn end. Consuming an ack drops its tracking
+    /// entry, so answered questions cannot pile up.
+    pub(super) async fn read_event_past_decision_ack(&self) -> Result<Option<ServerEvent>> {
+        let mut line = String::new();
+        let mut reader = self.reader.lock().await;
+        let n = reader.read_line(&mut line).await?;
+        drop(reader);
+        if n == 0 {
+            return Err(DaemonDisconnected.into());
+        }
+        let event: ServerEvent = serde_json::from_str(&line)
+            .with_context(|| format!("failed to decode Jcode daemon event: {}", line.trim_end()))?;
+        let event = crate::cli::commands::unwrap_turn_event(event);
+        if let ServerEvent::Done { id } = event
+            && self.idle.decision_ack_ids.lock().await.remove(&id)
+        {
+            return Ok(None);
+        }
+        Ok(Some(event))
+    }
+}
