@@ -901,20 +901,14 @@ mod tests {
         let pid_file = format!("{}/pid", directory.path().display());
         let script = format!("echo $$ > '{}'; echo bad; sleep 60", pid_file);
         let result = SshConnection::spawn(shell(&script), Duration::from_secs(60)).await;
-        let error = match result {
-            Ok(_) => panic!("bad handshake must fail startup"),
-            Err(error) => error,
-        };
+        let error = result.err().unwrap_or_else(|| panic!("must fail startup"));
         assert!(!format!("{error:#}").contains("timed out"));
         let raw = std::fs::read_to_string(&pid_file).unwrap();
         let pid: i32 = raw.trim().parse().unwrap();
         assert!(jcode_sys::kill(pid, 0).is_err(), "child must be reaped");
         let mut connection = SshConnection::spawn_process(shell("exec sleep 60")).unwrap();
         let result = connection.establish(Duration::from_millis(20)).await;
-        let error = match result {
-            Ok(_) => panic!("silent handshake must time out"),
-            Err(error) => error,
-        };
+        let error = result.err().unwrap_or_else(|| panic!("must time out"));
         assert!(format!("{error:#}").contains("timed out"));
         connection.shutdown().await;
     }
