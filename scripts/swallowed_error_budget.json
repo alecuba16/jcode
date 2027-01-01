@@ -1,9 +1,9 @@
 {
-  "total": 3984,
+  "total": 3989,
   "totals_by_pattern": {
-    "dot_ok": 1704,
-    "let_underscore": 1309,
-    "unwrap_or_default": 971
+    "dot_ok": 1705,
+    "let_underscore": 1312,
+    "unwrap_or_default": 972
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -652,8 +652,8 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/tool/remote_exec/mobile_device.rs": {
-      "dot_ok": 2,
-      "let_underscore": 0,
+      "dot_ok": 3,
+      "let_underscore": 1,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/tool/remote_exec/resources.rs": {
@@ -666,9 +666,14 @@
       "let_underscore": 0,
       "unwrap_or_default": 0
     },
-    "crates/jcode-app-core/src/tool/remote_exec/worker.rs": {
+    "crates/jcode-app-core/src/tool/remote_exec/transport.rs": {
       "dot_ok": 0,
       "let_underscore": 1,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-app-core/src/tool/remote_exec/worker.rs": {
+      "dot_ok": 0,
+      "let_underscore": 2,
       "unwrap_or_default": 0
     },
     "crates/jcode-app-core/src/tool/selfdev/build_queue.rs": {
@@ -2151,6 +2156,11 @@
       "let_underscore": 1,
       "unwrap_or_default": 0
     },
+    "crates/jcode-serverless/src/gateway/mobile_device/lease.rs": {
+      "dot_ok": 0,
+      "let_underscore": 0,
+      "unwrap_or_default": 2
+    },
     "crates/jcode-serverless/src/gateway/mobile_http.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
@@ -3255,11 +3265,6 @@
       "dot_ok": 0,
       "let_underscore": 1,
       "unwrap_or_default": 0
-    },
-    "src/cli/acp/event_mapper.rs": {
-      "dot_ok": 0,
-      "let_underscore": 0,
-      "unwrap_or_default": 1
     },
     "src/cli/acp/poke.rs": {
       "dot_ok": 0,
