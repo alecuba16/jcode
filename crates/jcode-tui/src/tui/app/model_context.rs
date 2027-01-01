@@ -367,6 +367,30 @@ impl App {
         }
     }
 
+    /// A successful fallback resend consumed the payload that an earlier
+    /// `restore_failover_payload` staged in the composer. Clear in place the
+    /// slots that restore filled and no live draft marker references, so they
+    /// do not attach to whatever newer draft is in the box. Slot indexes back
+    /// the draft's `[image N]` markers and `take_pending_image_payloads` skips
+    /// empty slots, so clearing beats removing. A newer draft can own an
+    /// identical payload in its own slot; that slot must survive (greptile
+    /// PRRT_kwDOQz8JRs7J84jt).
+    pub(super) fn clear_consumed_failover_slots(&mut self, images: &[(String, String)]) {
+        let restored_slots = std::mem::take(&mut self.restored_failover_slots);
+        for image in images {
+            if let Some(slot) = self
+                .pending_images
+                .iter()
+                .position(|p| p == image)
+                .filter(|slot| restored_slots.contains(slot))
+                && let Some(slot) = self.pending_images.get_mut(slot)
+            {
+                slot.0.clear();
+                slot.1.clear();
+            }
+        }
+    }
+
     pub(super) fn cancel_pending_provider_failover(&mut self, notice: impl Into<String>) {
         let notice = notice.into();
         let staged = self.pending_automatic_failover_route.take().is_some();
