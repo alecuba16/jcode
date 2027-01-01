@@ -175,15 +175,16 @@ mod tests {
         assert!(getsid_self() > 0);
     }
 
-    #[allow(clippy::zombie_processes)]
     #[test]
     // The child is reaped below via waitpid_nohang instead of Child::wait,
     // which is exactly what this test exercises.
-    #[allow(clippy::zombie_processes)]
+    #[expect(
+        clippy::zombie_processes,
+        reason = "the child is reaped below via waitpid_nohang, not Child::wait"
+    )]
     fn reap_and_passwd() {
         // `waitpid_nohang` below reaps the child; std's own `wait` is unused
         // on purpose so the libc path is exercised directly.
-        #[allow(clippy::zombie_processes)]
         let child = std::process::Command::new("sh")
             .args(["-c", "exit 7"])
             .spawn()
