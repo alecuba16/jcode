@@ -144,14 +144,13 @@ pub(crate) fn overview_band_fits_host(
     band: Option<crate::tui::ui::viewport::PinnedBand>,
     host_height: u16,
 ) -> Option<crate::tui::ui::viewport::PinnedBand> {
-    band.map(|mut band| {
+    band.and_then(|mut band| {
         if host_height < WidgetKind::Overview.min_height() {
             return None;
         }
         band.height = band.height.min(host_height);
         Some(band)
     })
-    .flatten()
 }
 
 /// How many consecutive frames a widget may stay hidden-in-place before its

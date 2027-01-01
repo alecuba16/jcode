@@ -142,7 +142,7 @@ impl App {
         // model B saved with A's effort. The combined setter still writes an
         // effort-only change when the model was already the saved default
         // (`persisted == false` used to skip that block).
-        let persisted = match crate::config::Config::set_default_model_with_effort_if_changed(
+        match crate::config::Config::set_default_model_with_effort_if_changed(
             Some(&pending.model_spec),
             pending.provider_key.as_deref(),
             pending.effort.as_deref(),
@@ -171,7 +171,6 @@ impl App {
                 ));
                 false
             }
-        };
-        persisted
+        }
     }
 }

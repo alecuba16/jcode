@@ -329,12 +329,18 @@ fn session_store_revision(
     Some((snapshot_time, snapshot_len, journal_time, journal_len))
 }
 
+/// Snapshot and journal stamp pair for one session, used as the cache
+/// validation key.
+type SessionStamp = (u64, u64, u64, u64);
+
+/// Cached metadata plus the parsed session for one revision.
+type UnindexedEntry = (Option<SessionStamp>, Option<UnindexedSession>);
+
 /// Process-wide cache of resolved unindexed snapshot metadata, keyed by id
 /// and revision, so `session/list` pages do not rescan a legacy store from
 /// the beginning on every request.
 struct UnindexedStoreCache {
-    entries:
-        std::sync::Mutex<HashMap<String, (Option<(u64, u64, u64, u64)>, Option<UnindexedSession>)>>,
+    entries: std::sync::Mutex<HashMap<String, UnindexedEntry>>,
 }
 
 impl UnindexedStoreCache {
