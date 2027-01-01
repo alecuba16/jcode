@@ -13,6 +13,17 @@ pub(super) struct ToolReceipts {
 }
 
 impl ToolReceipts {
+    pub(super) fn for_turn() -> Self {
+        Self {
+            claimed: jcode_serverless::gateway::handoff::take_claims(),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn claimed(&self) -> &std::collections::HashSet<String> {
+        &self.claimed
+    }
+
     /// SDK errors are receipts too. They are never permission to run the same
     /// action locally, even if the provider supplies another start frame.
     pub(super) fn observe(&mut self, event: &StreamEvent, ended: bool) -> anyhow::Result<()> {
@@ -171,6 +182,7 @@ impl Agent {
                 Err(mut error) => {
                     crate::telemetry::record_tool_failure();
                     if error.is::<UnknownToolOutcome>() {
+                        jcode_serverless::gateway::handoff::uncertain();
                         let (message, blocks) =
                             super::tool_error_result(&self.session.id, &request_id, &mut error);
                         // A live callback owns the next model step. If it is gone
@@ -219,6 +231,7 @@ impl Agent {
         remaining: &[ToolCall],
         events: Option<&crate::stream_batching::BatchingSender>,
     ) -> anyhow::Result<()> {
+        jcode_serverless::gateway::handoff::uncertain();
         if !self.can_report_lost_receipt() {
             self.checkpoint_stopped_tools()?;
             return Err(error);
