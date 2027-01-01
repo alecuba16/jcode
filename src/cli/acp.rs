@@ -140,13 +140,31 @@ struct DaemonSession {
 }
 
 /// Session-scoped provider/model state used to surface ACP `configOptions`
-/// (model selector, reasoning effort) and `usage_update` notifications.
+/// (model selector, reasoning effort, per-role model selectors) and
+/// `usage_update` notifications.
 #[derive(Clone, Debug, Default)]
 struct SessionUiState {
     provider_name: Option<String>,
     model: Option<String>,
     available_models: Vec<String>,
+    /// Route metadata for `available_models`, mirroring the daemon's model
+    /// catalog. Worker-role selectors derive their values from these routes so a
+    /// chosen model stays pinned to its provider and OAuth account instead of
+    /// degrading into a bare name the daemon would re-resolve with the global
+    /// provider heuristic.
+    available_model_routes: Vec<crate::provider::ModelRoute>,
+    /// Credential the daemon will bill for this session (OAuth subscription vs
+    /// API key). Qualifies worker-role model specs for dual-auth providers,
+    /// where the same model on a different route is a different account.
+    resolved_credential: Option<crate::provider::ResolvedCredential>,
+    /// Live OAuth account label the session bills against, when the daemon
+    /// reports one. The `@label` half of a routed model spec.
+    oauth_account_label: Option<String>,
     reasoning_effort: Option<String>,
+    /// Session-scoped worker-role model overrides mirrored from the daemon's
+    /// `agent_models_changed` events, keyed by role (swarm, review, judge,
+    /// memory, ambient). Empty means every role uses its configured default.
+    agent_model_overrides: std::collections::BTreeMap<String, String>,
 }
 
 mod usage;
@@ -244,20 +262,6 @@ fn prompt_response(stop_reason: &str, usage: &TurnUsage) -> Value {
 }
 
 impl SessionUiState {
-    fn from_history_fields(
-        provider_name: Option<String>,
-        provider_model: Option<String>,
-        available_models: Vec<String>,
-        reasoning_effort: Option<String>,
-    ) -> Self {
-        Self {
-            provider_name,
-            model: provider_model,
-            available_models,
-            reasoning_effort,
-        }
-    }
-
     fn context_limit(&self) -> u64 {
         self.model
             .as_deref()
@@ -1173,16 +1177,24 @@ impl AcpRuntime {
                 provider_name,
                 provider_model,
                 available_models,
+                available_model_routes,
+                resolved_credential,
+                provider_oauth_account_label,
                 reasoning_effort,
+                agent_model_overrides,
                 ..
             } => (
                 session_id,
-                SessionUiState::from_history_fields(
+                SessionUiState {
                     provider_name,
-                    provider_model,
+                    model: provider_model,
                     available_models,
+                    available_model_routes,
+                    resolved_credential,
+                    oauth_account_label: provider_oauth_account_label,
                     reasoning_effort,
-                ),
+                    agent_model_overrides,
+                },
             ),
             other => anyhow::bail!("expected history after session creation, got {other:?}"),
         };
@@ -1244,16 +1256,24 @@ impl AcpRuntime {
                     provider_name,
                     provider_model,
                     available_models,
+                    available_model_routes,
+                    resolved_credential,
+                    provider_oauth_account_label,
                     reasoning_effort,
+                    agent_model_overrides,
                     ..
                 } => {
                     attached_id = session_id.clone();
-                    ui_state = SessionUiState::from_history_fields(
+                    ui_state = SessionUiState {
                         provider_name,
-                        provider_model,
+                        model: provider_model,
                         available_models,
+                        available_model_routes,
+                        resolved_credential,
+                        oauth_account_label: provider_oauth_account_label,
                         reasoning_effort,
-                    );
+                        agent_model_overrides,
+                    };
                     if replay_history {
                         self.replay_history(&session_id, messages).await?;
                     }
@@ -1651,6 +1671,8 @@ impl AcpRuntime {
                     provider_name,
                     error,
                     reasoning_effort,
+                    resolved_credential,
+                    provider_oauth_account_label,
                     ..
                 } => {
                     // Mid-prompt model changes happen on provider failover;
@@ -1658,7 +1680,13 @@ impl AcpRuntime {
                     if error.is_none() {
                         let config_options = {
                             let mut state = session.ui_state.lock().await;
-                            state.apply_model_changed(model, provider_name, reasoning_effort);
+                            state.apply_model_changed(
+                                model,
+                                provider_name,
+                                reasoning_effort,
+                                resolved_credential,
+                                provider_oauth_account_label,
+                            );
                             session_config_options(&state)
                         };
                         if !config_options.is_empty() {
@@ -1726,6 +1754,9 @@ impl AcpRuntime {
                     provider_name,
                     provider_model,
                     available_models,
+                    available_model_routes,
+                    resolved_credential,
+                    provider_oauth_account_label,
                     ..
                 } = event
                 else {
@@ -1733,13 +1764,18 @@ impl AcpRuntime {
                 };
                 let (current, models) = {
                     let mut state = session.ui_state.lock().await;
-                    if provider_name.is_some() {
-                        state.provider_name = provider_name;
+                    state.apply_model_catalog(
+                        provider_name,
+                        provider_model,
+                        available_models,
+                        available_model_routes,
+                    );
+                    if resolved_credential.is_some() {
+                        state.resolved_credential = resolved_credential;
                     }
-                    if provider_model.is_some() {
-                        state.model = provider_model;
+                    if provider_oauth_account_label.is_some() {
+                        state.oauth_account_label = provider_oauth_account_label;
                     }
-                    state.available_models = available_models;
                     (state.model.clone(), state.available_models.clone())
                 };
                 self.write_config_option_update(session).await?;
@@ -2107,6 +2143,20 @@ fn acp_subscription(
 /// Apply one `session/set_config_option` change on the daemon.
 async fn apply_config_option(session: &DaemonSession, config_id: &str, value: &str) -> Result<()> {
     let request_id = session.next_id();
+    if let Some(role) = role_for_config_id(config_id) {
+        // The `default` entry clears the session override; any other value
+        // stores it. The daemon validates both the role name and the model.
+        let model = (value != ROLE_MODEL_DEFAULT_VALUE).then(|| value.to_string());
+        session
+            .send(&Request::SetAgentModel {
+                id: request_id,
+                target: role.to_string(),
+                model,
+                global: false,
+            })
+            .await?;
+        return wait_for_agent_models_changed(session, request_id).await;
+    }
     match config_id {
         CONFIG_ID_MODEL => {
             session
@@ -2210,6 +2260,8 @@ async fn wait_for_model_changed(session: &DaemonSession, request_id: u64) -> Res
                 provider_name,
                 error,
                 reasoning_effort,
+                resolved_credential,
+                provider_oauth_account_label,
                 ..
             } if id == request_id => {
                 if let Some(error) = error {
@@ -2219,7 +2271,29 @@ async fn wait_for_model_changed(session: &DaemonSession, request_id: u64) -> Res
                     model,
                     provider_name,
                     reasoning_effort,
+                    resolved_credential,
+                    provider_oauth_account_label,
                 );
+                return Ok(());
+            }
+            ServerEvent::Error { id, message, .. } if id == request_id => {
+                anyhow::bail!(message)
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn wait_for_agent_models_changed(session: &DaemonSession, request_id: u64) -> Result<()> {
+    loop {
+        match session.read_event().await? {
+            ServerEvent::Ack { .. } => {}
+            ServerEvent::AgentModelsChanged { id, overrides, .. } if id == request_id => {
+                session
+                    .ui_state
+                    .lock()
+                    .await
+                    .apply_agent_models_changed(overrides);
                 return Ok(());
             }
             ServerEvent::Error { id, message, .. } if id == request_id => {
@@ -2468,6 +2542,9 @@ pub(crate) async fn run_acp_command(
 
 #[cfg(test)]
 mod turn_envelope_tests;
+
+#[cfg(test)]
+mod role_model_tests;
 
 #[cfg(test)]
 mod tests;
