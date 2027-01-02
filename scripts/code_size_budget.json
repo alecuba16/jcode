@@ -43,7 +43,7 @@
     "crates/jcode-base/src/memory.rs": 1709,
     "crates/jcode-base/src/provider/mod.rs": 3373,
     "crates/jcode-base/src/provider/models.rs": 1218,
-    "crates/jcode-base/src/provider/selection.rs": 1205,
+    "crates/jcode-base/src/provider/selection.rs": 1210,
     "crates/jcode-base/src/provider_catalog.rs": 1350,
     "crates/jcode-base/src/session.rs": 1746,
     "crates/jcode-base/src/sidecar.rs": 2488,
