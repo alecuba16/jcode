@@ -741,9 +741,11 @@ fn shared_profile_reader_rejects_a_cache_saved_under_other_headers() {
             "a catalog saved under another header set must not be served"
         );
         // The scheduler treats a rejected cache as needing a refresh.
-        assert!(super::catalog_scheduler::profile_catalog_cache_needs_refresh(
-            crate::provider_catalog::OPENAI_COMPAT_PROFILE
-        ));
+        assert!(
+            super::catalog_scheduler::profile_catalog_cache_needs_refresh(
+                crate::provider_catalog::OPENAI_COMPAT_PROFILE
+            )
+        );
     });
 }
 

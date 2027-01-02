@@ -2461,10 +2461,7 @@ mod tests {
         let _active = EnvVarGuard::unset("JCODE_ACTIVE_PROVIDER");
 
         for (configured, expected) in [
-            (
-                "claude-sonnet-4-5",
-                "copilot:claude-sonnet-4-5",
-            ),
+            ("claude-sonnet-4-5", "copilot:claude-sonnet-4-5"),
             ("openai:gpt-5.4", "openai:gpt-5.4"),
         ] {
             let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

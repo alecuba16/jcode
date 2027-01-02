@@ -365,9 +365,12 @@ pub fn catalog_headers_fingerprint(
     profile: Option<&crate::config::NamedProviderConfig>,
     source_label: &str,
 ) -> String {
-    let overrides =
-        crate::provider_catalog::resolved_provider_http_header_overrides(global, profile, source_label)
-            .unwrap_or_default();
+    let overrides = crate::provider_catalog::resolved_provider_http_header_overrides(
+        global,
+        profile,
+        source_label,
+    )
+    .unwrap_or_default();
     let candidates = resolved_provider_random_header_candidates(global, profile, source_label)
         .unwrap_or_default();
     let every = effective_random_headers_rotation_requests(global, profile);
