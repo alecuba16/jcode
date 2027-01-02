@@ -3281,7 +3281,15 @@ impl Provider for MultiProvider {
         if self.initial_provider.is_some() && !self.automatic_model_fallback() {
             let active = self.active_provider();
             let current_model = self.model();
-            let switch_request = self.fork_model_switch_request(active, &current_model);
+            // An external runtime (cursor-acp) is stored beside the enum, so
+            // `active` still names the provider from before the spec was
+            // applied. Replaying that enum's prefix would hand the new session
+            // another provider or its default model, and the first client
+            // sends no corrective model request.
+            let switch_request = match self.active_external_provider() {
+                Some(external_key) => format!("{external_key}:{current_model}"),
+                None => self.fork_model_switch_request(active, &current_model),
+            };
             let automatic = self.catalog_default_pending();
             if automatic
                 && active == provider.active_provider()
