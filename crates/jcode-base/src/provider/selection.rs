@@ -534,6 +534,11 @@ impl MultiProvider {
         let prefix = match active {
             ActiveProvider::Claude => {
                 if let Some(anthropic) = self.anthropic_provider() {
+                    // A named anthropic-compatible profile is a distinct route,
+                    // so it outranks the credential-mode prefix below.
+                    if let Some(profile_id) = anthropic.named_provider_profile_id() {
+                        return format!("{profile_id}:{current_model}");
+                    }
                     // OAuth/ApiKey emit their canonical model prefix; Auto keeps
                     // the bare provider key (route without pinning a credential).
                     anthropic
